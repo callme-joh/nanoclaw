@@ -12,13 +12,23 @@ Single Node.js process with skill-based channel system. Channels (WhatsApp, Tele
 |------|---------|
 | `src/index.ts` | Orchestrator: state, message loop, agent invocation |
 | `src/channels/registry.ts` | Channel registry (self-registration at startup) |
+| `src/channels/slack.ts` | Slack channel (데이터 레이어) |
+| `src/channels/telegram.ts` | Telegram channel (커뮤니케이션 레이어) |
+| `src/integrations/index.ts` | Integration module init (digest, notion, scheduler) |
+| `src/integrations/digest.ts` | Digest 생성 (daily/weekly/monthly) |
+| `src/integrations/hr-digest.ts` | HR 분석 |
+| `src/integrations/notion-sync.ts` | Slack emoji → Notion DB |
+| `src/integrations/llm-client.ts` | Anthropic API (credential proxy 경유) |
+| `src/integrations/scheduler.ts` | Integration cron scheduler |
 | `src/ipc.ts` | IPC watcher and task processing |
 | `src/router.ts` | Message formatting and outbound routing |
-| `src/config.ts` | Trigger pattern, paths, intervals |
+| `src/config.ts` | Trigger pattern, paths, intervals, integration config |
 | `src/container-runner.ts` | Spawns agent containers with mounts |
 | `src/task-scheduler.ts` | Runs scheduled tasks |
 | `src/db.ts` | SQLite operations |
 | `groups/{name}/CLAUDE.md` | Per-group memory (isolated) |
+| `groups/secretary/CLAUDE.md` | 비서 에이전트 프롬프트 |
+| `groups/hr-analyst/CLAUDE.md` | HR 분석 에이전트 프롬프트 |
 | `container/skills/agent-browser.md` | Browser automation tool (available to all agents via Bash) |
 
 ## Skills
@@ -58,6 +68,20 @@ systemctl --user restart nanoclaw
 ## Troubleshooting
 
 **WhatsApp not connecting after upgrade:** WhatsApp is now a separate skill, not bundled in core. Run `/add-whatsapp` (or `npx tsx scripts/apply-skill.ts .claude/skills/add-whatsapp && npm run build`) to install it. Existing auth credentials and groups are preserved.
+
+## File Management Rules
+
+- `src/` — TypeScript source code only
+- `src/channels/` — Channel implementations (managed via skill system)
+- `src/integrations/` — Integration modules (Digest, Notion, scheduler, LLM client)
+- `groups/{name}/` — Per-group isolated data (CLAUDE.md, logs, data)
+- `groups/{name}/CLAUDE.md` — Agent prompt / memory
+- `data/` — Runtime data (DB, IPC, digests archive)
+- `data/digests/` — Digest archive (daily/, weekly/, monthly/, hr/)
+- `container/` — Container build files
+- `.claude/skills/` — Available skills for applying
+- No Python scripts — all logic in TypeScript
+- No PM2 — use launchd (macOS) or systemd (Linux)
 
 ## Container Build Cache
 

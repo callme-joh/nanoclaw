@@ -6,14 +6,24 @@ import { readEnvFile } from './env.js';
 // Read config values from .env (falls back to process.env).
 // Secrets (API keys, tokens) are NOT read here — they are loaded only
 // by the credential proxy (credential-proxy.ts), never exposed to containers.
-const envConfig = readEnvFile(['ASSISTANT_NAME', 'ASSISTANT_HAS_OWN_NUMBER']);
+const envConfig = readEnvFile([
+  'ASSISTANT_NAME',
+  'ASSISTANT_HAS_OWN_NUMBER',
+  // Integration config (non-secret identifiers)
+  'DIGEST_CHANNEL_IDS',
+  'DIGEST_POST_CHANNEL',
+  'HR_DIGEST_CHANNEL',
+  'TELEGRAM_ADMIN_CHAT_ID',
+  'NOTION_DB_ID',
+  'NOTION_TRIGGER_EMOJI',
+]);
 
 export const ASSISTANT_NAME =
   process.env.ASSISTANT_NAME || envConfig.ASSISTANT_NAME || 'Andy';
 export const ASSISTANT_HAS_OWN_NUMBER =
   (process.env.ASSISTANT_HAS_OWN_NUMBER ||
     envConfig.ASSISTANT_HAS_OWN_NUMBER) === 'true';
-export const POLL_INTERVAL = 2000;
+export const POLL_INTERVAL = 1000;
 export const SCHEDULER_POLL_INTERVAL = 60000;
 
 // Absolute paths needed for container mounts
@@ -71,3 +81,37 @@ export const TRIGGER_PATTERN = new RegExp(
 // Uses system timezone by default
 export const TIMEZONE =
   process.env.TZ || Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+// ── Integration config (OpenClaw UX layer) ──
+
+/** Comma-separated Slack channel IDs to collect messages from for digests */
+export const DIGEST_CHANNEL_IDS = (
+  process.env.DIGEST_CHANNEL_IDS ||
+  envConfig.DIGEST_CHANNEL_IDS ||
+  ''
+)
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean);
+
+/** Slack channel to post digest summaries to */
+export const DIGEST_POST_CHANNEL =
+  process.env.DIGEST_POST_CHANNEL || envConfig.DIGEST_POST_CHANNEL || '';
+
+/** Slack channel for HR digest (private) */
+export const HR_DIGEST_CHANNEL =
+  process.env.HR_DIGEST_CHANNEL || envConfig.HR_DIGEST_CHANNEL || '';
+
+/** Telegram chat ID for admin DM notifications */
+export const TELEGRAM_ADMIN_CHAT_ID =
+  process.env.TELEGRAM_ADMIN_CHAT_ID || envConfig.TELEGRAM_ADMIN_CHAT_ID || '';
+
+/** Notion database ID for bookmark sync */
+export const NOTION_DB_ID =
+  process.env.NOTION_DB_ID || envConfig.NOTION_DB_ID || '';
+
+/** Slack emoji that triggers Notion bookmark */
+export const NOTION_TRIGGER_EMOJI =
+  process.env.NOTION_TRIGGER_EMOJI ||
+  envConfig.NOTION_TRIGGER_EMOJI ||
+  'bookmark';
