@@ -194,7 +194,7 @@ export class TelegramChannel implements Channel {
 
     // /ask — delegate task to OpenClaw pipeline
     this.bot.command('ask', async (ctx) => {
-      const { isOpenClawConfigured, submitTask } =
+      const { isOpenClawConfigured, submitTask, pollTaskResult } =
         await import('../integrations/openclaw.js');
 
       if (!isOpenClawConfigured()) {
@@ -217,12 +217,16 @@ export class TelegramChannel implements Channel {
       try {
         const result = await submitTask(prompt);
         await ctx.reply(
-          `✅ 작업이 등록되었습니다.\n` +
-            `Task ID: \`${result.task_id}\`\n` +
-            `Status: ${result.status}\n\n` +
-            `결과는 완료 시 자동으로 전달됩니다.`,
+          `✅ 작업이 등록되었습니다. (Task ID: \`${result.task_id}\`)\n완료되면 여기로 결과가 전달됩니다.`,
           { parse_mode: 'Markdown' },
         );
+
+        const chatId = ctx.chat.id;
+        // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+        const bot = this.bot!;
+        void pollTaskResult(result.task_id, async (text) => {
+          await sendTelegramMessage(bot.api, chatId, text);
+        });
       } catch (err) {
         logger.error({ err }, '/ask command failed');
         await ctx.reply(
@@ -249,8 +253,12 @@ export class TelegramChannel implements Channel {
       }
 
       if (sub === 'status') {
-        const { isOpenClawConfigured, getTaskStatus, listTasks } =
-          await import('../integrations/openclaw.js');
+        const {
+          isOpenClawConfigured,
+          getTaskStatus,
+          listTasks,
+          formatTaskResult,
+        } = await import('../integrations/openclaw.js');
         if (!isOpenClawConfigured()) {
           await ctx.reply('OpenClaw 연동이 설정되지 않았습니다.');
           return;
@@ -260,14 +268,7 @@ export class TelegramChannel implements Channel {
         try {
           if (taskId) {
             const status = await getTaskStatus(taskId);
-            await ctx.reply(
-              `📋 Task ${status.task_id}\n` +
-                `Status: ${status.status}\n` +
-                (status.result
-                  ? `Result: ${status.result.slice(0, 500)}`
-                  : '') +
-                (status.error ? `Error: ${status.error}` : ''),
-            );
+            await ctx.reply(formatTaskResult(status));
           } else {
             const tasks = await listTasks();
             if (tasks.length === 0) {
