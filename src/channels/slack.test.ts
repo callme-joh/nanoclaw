@@ -926,7 +926,10 @@ describe('splitMessage', () => {
 
   it('splits at word boundary (space) when no better option', () => {
     // 40 words of 3 chars each, joined by spaces → 40*4-1 = 159 chars
-    const words = Array.from({ length: 40 }, (_, i) => `w${String(i).padStart(2, '0')}`);
+    const words = Array.from(
+      { length: 40 },
+      (_, i) => `w${String(i).padStart(2, '0')}`,
+    );
     const text = words.join(' ');
     const chunks = splitMessage(text, 100);
     for (const chunk of chunks) {

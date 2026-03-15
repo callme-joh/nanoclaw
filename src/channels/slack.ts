@@ -345,7 +345,10 @@ export class SlackChannel implements Channel {
       // Slack limits messages to ~4000 characters; split at natural boundaries
       const chunks = splitMessage(text, MAX_MESSAGE_LENGTH);
       for (const chunk of chunks) {
-        await this.app.client.chat.postMessage({ channel: channelId, text: chunk });
+        await this.app.client.chat.postMessage({
+          channel: channelId,
+          text: chunk,
+        });
       }
       logger.info({ jid, length: text.length }, 'Slack message sent');
     } catch (err) {
