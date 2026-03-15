@@ -187,6 +187,7 @@ export async function runDigest(
   deps: IntegrationDeps,
   channelIds?: string[],
   date?: string,
+  options?: { skipTelegram?: boolean },
 ): Promise<string | null> {
   const slackClient = deps.getSlackClient();
   if (!slackClient) {
@@ -253,7 +254,8 @@ export async function runDigest(
   }
 
   // Send full digest to Telegram (max 4096 chars — our summaries are well within this)
-  if (TELEGRAM_ADMIN_CHAT_ID) {
+  // skipTelegram: morning-briefing sends its own unified TG message
+  if (!options?.skipTelegram && TELEGRAM_ADMIN_CHAT_ID) {
     const approveHint = DIGEST_POST_CHANNEL
       ? '\n\n✅ 채널 게시: /run approve'
       : '';

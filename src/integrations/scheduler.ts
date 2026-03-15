@@ -9,6 +9,7 @@ import { TIMEZONE } from '../config.js';
 import { logger } from '../logger.js';
 import { runDigest } from './digest.js';
 import { runHrDigest } from './hr-digest.js';
+import { runMorningBriefing } from './morning-briefing.js';
 import type { DigestType, IntegrationDeps } from './types.js';
 
 interface ScheduledJob {
@@ -29,21 +30,15 @@ function computeNextRun(cron: string): Date {
 
 /** Register all integration scheduled jobs. */
 export function registerJobs(deps: IntegrationDeps): void {
-  // Daily Digest + HR (09:00 KST)
+  // Morning Briefing: Calendar + Gmail + Slack Digest + HR (09:00 KST)
   jobs.push({
-    name: 'daily-digest',
+    name: 'morning-briefing',
     cron: '0 9 * * *',
     nextRun: computeNextRun('0 9 * * *'),
     lastRun: null,
     fn: async () => {
-      logger.info('Running daily digest + HR');
-      const summary = await runDigest('daily', deps);
-      // HR digest runs on the same data (fetched internally)
-      if (summary) {
-        // Re-fetch messages for HR (separate analysis of same data)
-        await runDigest('daily', deps); // summary already sent
-      }
-      // Run HR digest separately with its own fetch
+      logger.info('Running morning briefing (calendar + gmail + digest + HR)');
+      await runMorningBriefing(deps);
       await runHrDigestTask(deps);
     },
   });

@@ -13,6 +13,11 @@ import {
   getSchedulerStatus,
   runBriefing,
   triggerManualDigest,
+  getUnreadImportant,
+  formatTriageForDisplay,
+  createDraft,
+  sendDraft,
+  getPendingDraft,
 } from '../integrations/index.js';
 import type { DigestType } from '../integrations/types.js';
 import { logger } from '../logger.js';
@@ -192,6 +197,55 @@ export class TelegramChannel implements Channel {
       }
     });
 
+    // /email — show unread important emails
+    this.bot.command('email', async (ctx) => {
+      await ctx.reply('⏳ 이메일 확인 중...');
+      try {
+        const entries = await getUnreadImportant(10);
+        const text = `📧 미확인 중요 이메일\n\n${formatTriageForDisplay(entries)}`;
+        await ctx.reply(text);
+      } catch (err) {
+        logger.error({ err }, '/email command failed');
+        await ctx.reply(`이메일 조회 실패: ${err}`);
+      }
+    });
+
+    // /draft to | subject | body — create Gmail draft
+    this.bot.command('draft', async (ctx) => {
+      const input = (ctx.match || '').trim();
+      const parts = input.split('|').map((s) => s.trim());
+
+      if (parts.length < 3) {
+        await ctx.reply(
+          'Usage: /draft <to> | <subject> | <body>\n' +
+            'Example: /draft john@example.com | 회의 일정 | 내일 오후 2시에 미팅 가능할까요?',
+        );
+        return;
+      }
+
+      const [to, subject, ...bodyParts] = parts;
+      const body = bodyParts.join('|');
+
+      await ctx.reply('⏳ 드래프트 생성 중...');
+      try {
+        const draftId = await createDraft(to, subject, body);
+        if (draftId) {
+          await ctx.reply(
+            `✅ 드래프트 생성 완료\n` +
+              `  To: ${to}\n  Subject: ${subject}\n\n` +
+              `📤 발송: /run send-draft`,
+          );
+        } else {
+          await ctx.reply(
+            '드래프트 생성 실패. gws CLI 연결을 확인해주세요.',
+          );
+        }
+      } catch (err) {
+        logger.error({ err }, '/draft command failed');
+        await ctx.reply(`드래프트 생성 실패: ${err}`);
+      }
+    });
+
     // /ask — delegate task to OpenClaw pipeline
     this.bot.command('ask', async (ctx) => {
       const { isOpenClawConfigured, submitTask, pollTaskResult } =
@@ -248,6 +302,25 @@ export class TelegramChannel implements Channel {
         } catch (err) {
           logger.error({ err }, '/run approve failed');
           await ctx.reply(`게시 실패: ${err}`);
+        }
+        return;
+      }
+
+      if (sub === 'send-draft') {
+        const pending = getPendingDraft();
+        if (!pending) {
+          await ctx.reply('발송 대기 중인 드래프트가 없습니다.');
+          return;
+        }
+        await ctx.reply(
+          `📤 발송 중...\n  To: ${pending.to}\n  Subject: ${pending.subject}`,
+        );
+        try {
+          const ok = await sendDraft(pending.draftId);
+          await ctx.reply(ok ? '✅ 이메일 발송 완료.' : '❌ 이메일 발송 실패.');
+        } catch (err) {
+          logger.error({ err }, '/run send-draft failed');
+          await ctx.reply(`발송 실패: ${err}`);
         }
         return;
       }
@@ -312,6 +385,7 @@ export class TelegramChannel implements Channel {
       await ctx.reply(
         '사용 가능한 /run 명령:\n' +
           '  /run approve — 대기 중인 Digest를 채널에 게시\n' +
+          '  /run send-draft — 대기 중인 이메일 드래프트 발송\n' +
           '  /run status [task-id] — OpenClaw 작업 상태 조회\n' +
           '  /run health — OpenClaw API 연결 확인',
       );

@@ -14,6 +14,16 @@ import {
 } from './scheduler.js';
 import { runBriefing } from './digest.js';
 import { getPendingApproval, clearPendingApproval } from './approval-store.js';
+import { runMorningBriefing } from './morning-briefing.js';
+import {
+  getUnreadImportant,
+  createDraft,
+  sendDraft,
+  getPendingDraft,
+  clearPendingDraft,
+  formatTriageForDisplay,
+} from './gmail.js';
+import { getTodayEvents, formatCalendarEvents } from './calendar.js';
 import type { IntegrationDeps, DigestType } from './types.js';
 
 export type { IntegrationDeps, DigestType } from './types.js';
@@ -153,4 +163,17 @@ export async function approvePendingDigest(): Promise<string> {
 /**
  * Exposed to Telegram command handlers.
  */
-export { triggerManualDigest, getSchedulerStatus, runBriefing };
+export {
+  triggerManualDigest,
+  getSchedulerStatus,
+  runBriefing,
+  runMorningBriefing,
+  getUnreadImportant,
+  createDraft,
+  sendDraft,
+  getPendingDraft,
+  clearPendingDraft,
+  formatTriageForDisplay,
+  getTodayEvents,
+  formatCalendarEvents,
+};

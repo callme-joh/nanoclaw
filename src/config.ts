@@ -17,6 +17,9 @@ const envConfig = readEnvFile([
   'SLACK_ADMIN_USER_ID',
   'NOTION_DB_ID',
   'NOTION_TRIGGER_EMOJI',
+  // GWS (Google Workspace) integration
+  'GWS_CALENDAR_ID',
+  'GWS_CALENDAR_FILTER_KEYWORDS',
 ]);
 
 export const ASSISTANT_NAME =
@@ -120,3 +123,21 @@ export const NOTION_TRIGGER_EMOJI =
   process.env.NOTION_TRIGGER_EMOJI ||
   envConfig.NOTION_TRIGGER_EMOJI ||
   'bookmark';
+
+// ── GWS (Google Workspace) integration config ──
+
+/** Google Calendar ID for morning briefing */
+export const GWS_CALENDAR_ID =
+  process.env.GWS_CALENDAR_ID ||
+  envConfig.GWS_CALENDAR_ID ||
+  'impactsquare@impactsquare.com';
+
+/** Comma-separated keywords to filter calendar events by title */
+export const GWS_CALENDAR_FILTER_KEYWORDS = (
+  process.env.GWS_CALENDAR_FILTER_KEYWORDS ||
+  envConfig.GWS_CALENDAR_FILTER_KEYWORDS ||
+  '로컬부문,로컬,조영진,영진,죠'
+)
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean);
