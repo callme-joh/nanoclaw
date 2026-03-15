@@ -18,13 +18,25 @@ export interface OpenClawTaskResponse {
   message?: string;
 }
 
+export interface OpenClawTaskResult {
+  run_id: string;
+  pipeline: string;
+  topic: string;
+  quality_cherry?: string;
+  quality_kiikii?: string;
+  overall_quality?: string;
+  status: string;
+  timestamp?: string;
+}
+
 export interface OpenClawTaskStatus {
   task_id: string;
   status: 'queued' | 'running' | 'done' | 'failed';
-  result?: string;
-  error?: string;
+  topic?: string;
+  result?: OpenClawTaskResult | null;
+  error?: string | null;
   created_at?: string;
-  updated_at?: string;
+  finished_at?: string;
 }
 
 export interface OpenClawHealthResponse {
@@ -96,6 +108,25 @@ async function openclawFetch<T>(
   return response.json() as Promise<T>;
 }
 
+// ── Formatting ──
+
+/** Format a completed task result for display. */
+export function formatTaskResult(task: OpenClawTaskStatus): string {
+  if (task.status === 'failed') {
+    return `❌ OpenClaw 작업 실패: ${task.error ?? '알 수 없는 오류'}`;
+  }
+
+  const r = task.result;
+  if (!r) return `✅ OpenClaw 완료 (결과 없음)`;
+
+  const lines = [`✅ OpenClaw 결과`];
+  if (r.topic) lines.push(`📌 ${r.topic}`);
+  if (r.overall_quality) lines.push(`품질: ${r.overall_quality}`);
+  if (r.pipeline) lines.push(`Pipeline: ${r.pipeline}`);
+  if (r.run_id) lines.push(`Run ID: ${r.run_id}`);
+  return lines.join('\n');
+}
+
 // ── Public API ──
 
 /** Submit a task to OpenClaw pipeline. */
@@ -119,6 +150,41 @@ export async function getTaskStatus(
 /** List all tasks. */
 export async function listTasks(): Promise<OpenClawTaskStatus[]> {
   return openclawFetch<OpenClawTaskStatus[]>('GET', '/tasks');
+}
+
+/**
+ * Poll a task until done/failed, then call onResult with the outcome.
+ * Fire-and-forget: call with void to run in background.
+ */
+export async function pollTaskResult(
+  taskId: string,
+  onResult: (text: string) => Promise<void>,
+  { intervalMs = 10_000, maxMs = 600_000 } = {},
+): Promise<void> {
+  const deadline = Date.now() + maxMs;
+
+  while (Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, intervalMs));
+    try {
+      const status = await getTaskStatus(taskId);
+      if (status.status === 'done') {
+        await onResult(formatTaskResult(status));
+        return;
+      }
+      if (status.status === 'failed') {
+        await onResult(
+          `❌ OpenClaw 작업 실패: ${status.error ?? '알 수 없는 오류'}`,
+        );
+        return;
+      }
+    } catch (err) {
+      logger.warn({ err, taskId }, 'OpenClaw poll error (will retry)');
+    }
+  }
+
+  await onResult(
+    `⚠️ OpenClaw 작업 시간 초과 (10분). task_id: \`${taskId}\`\n/run status ${taskId} 로 직접 확인해보세요.`,
+  );
 }
 
 /** Health check (no auth required, 3s timeout). */
