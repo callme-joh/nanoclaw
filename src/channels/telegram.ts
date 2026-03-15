@@ -103,9 +103,8 @@ export class TelegramChannel implements Channel {
 
       let openclawStatus = '❌ Not configured';
       try {
-        const { isOpenClawConfigured, healthCheck } = await import(
-          '../integrations/openclaw.js'
-        );
+        const { isOpenClawConfigured, healthCheck } =
+          await import('../integrations/openclaw.js');
         if (isOpenClawConfigured()) {
           const health = await healthCheck();
           openclawStatus = `✅ ${health.status}`;
@@ -195,9 +194,8 @@ export class TelegramChannel implements Channel {
 
     // /ask — delegate task to OpenClaw pipeline
     this.bot.command('ask', async (ctx) => {
-      const { isOpenClawConfigured, submitTask } = await import(
-        '../integrations/openclaw.js'
-      );
+      const { isOpenClawConfigured, submitTask } =
+        await import('../integrations/openclaw.js');
 
       if (!isOpenClawConfigured()) {
         await ctx.reply(
@@ -251,9 +249,8 @@ export class TelegramChannel implements Channel {
       }
 
       if (sub === 'status') {
-        const { isOpenClawConfigured, getTaskStatus, listTasks } = await import(
-          '../integrations/openclaw.js'
-        );
+        const { isOpenClawConfigured, getTaskStatus, listTasks } =
+          await import('../integrations/openclaw.js');
         if (!isOpenClawConfigured()) {
           await ctx.reply('OpenClaw 연동이 설정되지 않았습니다.');
           return;
@@ -292,9 +289,8 @@ export class TelegramChannel implements Channel {
       }
 
       if (sub === 'health') {
-        const { isOpenClawConfigured, healthCheck } = await import(
-          '../integrations/openclaw.js'
-        );
+        const { isOpenClawConfigured, healthCheck } =
+          await import('../integrations/openclaw.js');
         if (!isOpenClawConfigured()) {
           await ctx.reply('OpenClaw 연동이 설정되지 않았습니다.');
           return;
