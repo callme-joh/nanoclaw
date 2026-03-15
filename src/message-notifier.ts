@@ -22,10 +22,15 @@ export function notifyNewMessage(): void {
  */
 export function waitForMessageOrTimeout(timeoutMs: number): Promise<void> {
   return new Promise<void>((resolve) => {
-    const timer = setTimeout(resolve, timeoutMs);
-    emitter.once('message', () => {
+    const handler = () => {
       clearTimeout(timer);
       resolve();
-    });
+    };
+    // Clear the listener if the timeout fires first, preventing accumulation.
+    const timer = setTimeout(() => {
+      emitter.removeListener('message', handler);
+      resolve();
+    }, timeoutMs);
+    emitter.once('message', handler);
   });
 }
