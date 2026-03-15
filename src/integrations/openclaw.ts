@@ -39,8 +39,8 @@ let cachedConfig: { apiUrl: string; apiKey: string } | null = null;
 function getConfig(): { apiUrl: string; apiKey: string } | null {
   if (cachedConfig) return cachedConfig;
 
-  const secrets = readEnvFile(['OPENCLAW_API_KEY']);
-  const apiUrl = process.env.OPENCLAW_API_URL || '';
+  const secrets = readEnvFile(['OPENCLAW_API_URL', 'OPENCLAW_API_KEY']);
+  const apiUrl = secrets.OPENCLAW_API_URL || '';
   const apiKey = secrets.OPENCLAW_API_KEY || '';
 
   if (!apiUrl || !apiKey) return null;
