@@ -100,9 +100,24 @@ export class TelegramChannel implements Channel {
         (j) =>
           `  ${j.name}: next ${new Date(j.nextRun).toLocaleString('ko-KR')}${j.lastRun ? `, last ${new Date(j.lastRun).toLocaleString('ko-KR')}` : ''}`,
       );
+
+      let openclawStatus = '❌ Not configured';
+      try {
+        const { isOpenClawConfigured, healthCheck } = await import(
+          '../integrations/openclaw.js'
+        );
+        if (isOpenClawConfigured()) {
+          const health = await healthCheck();
+          openclawStatus = `✅ ${health.status}`;
+        }
+      } catch {
+        openclawStatus = '⚠️ Configured but unreachable';
+      }
+
       const text = [
         `🤖 ${ASSISTANT_NAME} Status`,
         `Channels: Slack ✅, Telegram ✅`,
+        `OpenClaw: ${openclawStatus}`,
         `Scheduler jobs:`,
         ...jobLines,
       ].join('\n');
@@ -178,14 +193,51 @@ export class TelegramChannel implements Channel {
       }
     });
 
-    // /ask — OpenClaw delegation (Phase 1 stub)
+    // /ask — delegate task to OpenClaw pipeline
     this.bot.command('ask', async (ctx) => {
-      await ctx.reply('OpenClaw 연동이 아직 활성화되지 않았습니다. (Phase 1)');
+      const { isOpenClawConfigured, submitTask } = await import(
+        '../integrations/openclaw.js'
+      );
+
+      if (!isOpenClawConfigured()) {
+        await ctx.reply(
+          'OpenClaw 연동이 설정되지 않았습니다. .env에 OPENCLAW_API_URL과 OPENCLAW_API_KEY를 설정해주세요.',
+        );
+        return;
+      }
+
+      const prompt = (ctx.match || '').trim();
+      if (!prompt) {
+        await ctx.reply(
+          'Usage: /ask <질문 또는 작업>\nExample: /ask 최근 AI 업계 동향 정리해줘',
+        );
+        return;
+      }
+
+      await ctx.reply('⏳ OpenClaw에 작업을 전송 중...');
+
+      try {
+        const result = await submitTask(prompt);
+        await ctx.reply(
+          `✅ 작업이 등록되었습니다.\n` +
+            `Task ID: \`${result.task_id}\`\n` +
+            `Status: ${result.status}\n\n` +
+            `결과는 완료 시 자동으로 전달됩니다.`,
+          { parse_mode: 'Markdown' },
+        );
+      } catch (err) {
+        logger.error({ err }, '/ask command failed');
+        await ctx.reply(
+          `❌ OpenClaw 작업 전송 실패: ${err instanceof Error ? err.message : err}`,
+        );
+      }
     });
 
-    // /run [subcommand] — admin operations
+    // /run [subcommand] — admin operations + OpenClaw queries
     this.bot.command('run', async (ctx) => {
-      const sub = (ctx.match || '').trim().toLowerCase();
+      const args = (ctx.match || '').trim();
+      const parts = args.split(/\s+/);
+      const sub = (parts[0] || '').toLowerCase();
 
       if (sub === 'approve') {
         try {
@@ -198,8 +250,73 @@ export class TelegramChannel implements Channel {
         return;
       }
 
+      if (sub === 'status') {
+        const { isOpenClawConfigured, getTaskStatus, listTasks } = await import(
+          '../integrations/openclaw.js'
+        );
+        if (!isOpenClawConfigured()) {
+          await ctx.reply('OpenClaw 연동이 설정되지 않았습니다.');
+          return;
+        }
+
+        const taskId = parts[1];
+        try {
+          if (taskId) {
+            const status = await getTaskStatus(taskId);
+            await ctx.reply(
+              `📋 Task ${status.task_id}\n` +
+                `Status: ${status.status}\n` +
+                (status.result
+                  ? `Result: ${status.result.slice(0, 500)}`
+                  : '') +
+                (status.error ? `Error: ${status.error}` : ''),
+            );
+          } else {
+            const tasks = await listTasks();
+            if (tasks.length === 0) {
+              await ctx.reply('등록된 OpenClaw 작업이 없습니다.');
+            } else {
+              const lines = tasks
+                .slice(0, 10)
+                .map((t) => `  ${t.task_id}: ${t.status}`);
+              await ctx.reply(`📋 최근 OpenClaw 작업:\n${lines.join('\n')}`);
+            }
+          }
+        } catch (err) {
+          logger.error({ err }, '/run status failed');
+          await ctx.reply(
+            `상태 조회 실패: ${err instanceof Error ? err.message : err}`,
+          );
+        }
+        return;
+      }
+
+      if (sub === 'health') {
+        const { isOpenClawConfigured, healthCheck } = await import(
+          '../integrations/openclaw.js'
+        );
+        if (!isOpenClawConfigured()) {
+          await ctx.reply('OpenClaw 연동이 설정되지 않았습니다.');
+          return;
+        }
+        try {
+          const health = await healthCheck();
+          await ctx.reply(
+            `✅ OpenClaw API: ${health.status}${health.version ? ` (v${health.version})` : ''}`,
+          );
+        } catch (err) {
+          await ctx.reply(
+            `❌ OpenClaw API 연결 실패: ${err instanceof Error ? err.message : err}`,
+          );
+        }
+        return;
+      }
+
       await ctx.reply(
-        '사용 가능한 /run 명령:\n  /run approve — 대기 중인 Digest를 채널에 게시',
+        '사용 가능한 /run 명령:\n' +
+          '  /run approve — 대기 중인 Digest를 채널에 게시\n' +
+          '  /run status [task-id] — OpenClaw 작업 상태 조회\n' +
+          '  /run health — OpenClaw API 연결 확인',
       );
     });
 
