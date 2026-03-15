@@ -97,44 +97,68 @@ export async function handleReaction(
     }
 
     // 5. Create Notion page
+    // DB properties (인박스): 메모 내용(title), 출처(select), 날짜(date)
+    // Author and channel info are added as page body content.
+    const msgDate = msg.ts
+      ? new Date(parseFloat(msg.ts) * 1000).toISOString().slice(0, 10)
+      : new Date().toISOString().slice(0, 10);
+
+    const bodyLines = [
+      `채널: #${channelName}`,
+      `작성자: ${authorName}`,
+      ...(permalink ? [`원문: ${permalink}`] : []),
+    ];
+
     await notion.pages.create({
       parent: { database_id: NOTION_DB_ID },
       properties: {
-        Title: {
+        '메모 내용': {
           title: [
             {
               text: { content: msg.text.slice(0, 100) },
             },
           ],
         },
-        Channel: {
-          select: { name: channelName },
+        '출처': {
+          select: { name: '슬랙' },
         },
-        Author: {
-          rich_text: [
-            {
-              text: { content: authorName },
-            },
-          ],
-        },
-        ...(permalink
-          ? { Source: { url: permalink } }
-          : {}),
-        Date: {
-          date: {
-            start: msg.ts
-              ? new Date(parseFloat(msg.ts) * 1000).toISOString().slice(0, 10)
-              : new Date().toISOString().slice(0, 10),
-          },
+        '날짜': {
+          date: { start: msgDate },
         },
       },
-    });
+      children: [
+        {
+          object: 'block',
+          type: 'paragraph',
+          paragraph: {
+            rich_text: [
+              {
+                type: 'text',
+                text: { content: bodyLines.join('\n') },
+              },
+            ],
+          },
+        },
+        {
+          object: 'block',
+          type: 'quote',
+          quote: {
+            rich_text: [
+              {
+                type: 'text',
+                text: { content: msg.text },
+              },
+            ],
+          },
+        },
+      ],
+    } as Parameters<typeof notion.pages.create>[0]);
 
-    // 6. Confirm in Slack thread
-    await slackClient.chat.postMessage({
+    // 6. Confirm with emoji reaction on the original message
+    await slackClient.reactions.add({
       channel: event.channelId,
-      text: '✅ Notion에 저장되었습니다.',
-      thread_ts: event.messageTs,
+      timestamp: event.messageTs,
+      name: 'pokeball',
     });
 
     logger.info(

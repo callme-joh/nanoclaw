@@ -9,6 +9,8 @@ export interface ChannelOpts {
   onMessage: OnInboundMessage;
   onChatMetadata: OnChatMetadata;
   registeredGroups: () => Record<string, RegisteredGroup>;
+  /** Returns the last processed message timestamp for a JID (for startup catch-up). */
+  getLastTimestamp?: (jid: string) => string | undefined;
 }
 
 export type ChannelFactory = (opts: ChannelOpts) => Channel | null;

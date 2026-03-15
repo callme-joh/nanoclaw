@@ -39,13 +39,15 @@ import {
   setRegisteredGroup,
   setRouterState,
   setSession,
+  clearSession,
   storeChatMetadata,
   storeMessage,
 } from './db.js';
 import { GroupQueue } from './group-queue.js';
 import { resolveGroupFolderPath } from './group-folder.js';
+import { waitForMessageOrTimeout } from './message-notifier.js';
 import { startIpcWatcher } from './ipc.js';
-import { startIntegrations } from './integrations/index.js';
+import { startIntegrations, triggerManualDigest, getIntegrationDeps } from './integrations/index.js';
 import { findChannel, formatMessages, formatOutbound } from './router.js';
 import {
   isSenderAllowed,
@@ -64,6 +66,11 @@ let lastTimestamp = '';
 let sessions: Record<string, string> = {};
 let registeredGroups: Record<string, RegisteredGroup> = {};
 let lastAgentTimestamp: Record<string, string> = {};
+// Track the cursor BEFORE a batch starts processing so shutdown can roll back
+let preProcessingCursor: Record<string, string> = {};
+// Track whether the container has already sent at least one response to the user.
+// If true, we skip cursor rollback on shutdown to prevent duplicate messages.
+let containerHasResponded: Record<string, boolean> = {};
 let messageLoopRunning = false;
 
 const channels: Channel[] = [];
@@ -105,6 +112,11 @@ function registerGroup(jid: string, group: RegisteredGroup): void {
 
   registeredGroups[jid] = group;
   setRegisteredGroup(jid, group);
+
+  // Main group gets a permanently-reserved slot: no idle timeout, no preemption
+  if (group.isMain) {
+    queue.setNoPreempt(jid);
+  }
 
   // Create group folder
   fs.mkdirSync(path.join(groupDir, 'logs'), { recursive: true });
@@ -181,6 +193,8 @@ async function processGroupMessages(chatJid: string): Promise<boolean> {
   // Advance cursor so the piping path in startMessageLoop won't re-fetch
   // these messages. Save the old cursor so we can roll back on error.
   const previousCursor = lastAgentTimestamp[chatJid] || '';
+  preProcessingCursor[chatJid] = previousCursor;
+  containerHasResponded[chatJid] = false;
   lastAgentTimestamp[chatJid] =
     missedMessages[missedMessages.length - 1].timestamp;
   saveState();
@@ -190,19 +204,22 @@ async function processGroupMessages(chatJid: string): Promise<boolean> {
     'Processing messages',
   );
 
-  // Track idle timer for closing stdin when agent is idle
+  // Track idle timer for closing stdin when agent is idle.
+  // Main groups have no idle timeout — their container stays alive permanently.
   let idleTimer: ReturnType<typeof setTimeout> | null = null;
 
-  const resetIdleTimer = () => {
-    if (idleTimer) clearTimeout(idleTimer);
-    idleTimer = setTimeout(() => {
-      logger.debug(
-        { group: group.name },
-        'Idle timeout, closing container stdin',
-      );
-      queue.closeStdin(chatJid);
-    }, IDLE_TIMEOUT);
-  };
+  const resetIdleTimer = isMainGroup
+    ? () => {} // no-op: main group container never times out
+    : () => {
+        if (idleTimer) clearTimeout(idleTimer);
+        idleTimer = setTimeout(() => {
+          logger.debug(
+            { group: group.name },
+            'Idle timeout, closing container stdin',
+          );
+          queue.closeStdin(chatJid);
+        }, IDLE_TIMEOUT);
+      };
 
   await channel.setTyping?.(chatJid, true);
   let hadError = false;
@@ -221,6 +238,7 @@ async function processGroupMessages(chatJid: string): Promise<boolean> {
       if (text) {
         await channel.sendMessage(chatJid, text);
         outputSentToUser = true;
+        containerHasResponded[chatJid] = true;
       }
       // Only reset idle timer on actual results, not session-update markers (result: null)
       resetIdleTimer();
@@ -237,6 +255,10 @@ async function processGroupMessages(chatJid: string): Promise<boolean> {
 
   await channel.setTyping?.(chatJid, false);
   if (idleTimer) clearTimeout(idleTimer);
+
+  // Processing complete — clear shutdown-rollback tracking (no longer needed)
+  delete preProcessingCursor[chatJid];
+  delete containerHasResponded[chatJid];
 
   if (output === 'error' || hadError) {
     // If we already sent output to the user, don't roll back the cursor —
@@ -295,10 +317,12 @@ async function runAgent(
     new Set(Object.keys(registeredGroups)),
   );
 
-  // Wrap onOutput to track session ID from streamed results
+  // Wrap onOutput to track session ID from streamed results.
+  // Only save the session on success; on errors the final output handler
+  // decides whether to keep or clear the session.
   const wrappedOnOutput = onOutput
     ? async (output: ContainerOutput) => {
-        if (output.newSessionId) {
+        if (output.newSessionId && output.status === 'success') {
           sessions[group.folder] = output.newSessionId;
           setSession(group.folder, output.newSessionId);
         }
@@ -322,17 +346,34 @@ async function runAgent(
       wrappedOnOutput,
     );
 
-    if (output.newSessionId) {
-      sessions[group.folder] = output.newSessionId;
-      setSession(group.folder, output.newSessionId);
-    }
-
     if (output.status === 'error') {
+      // When the container errors, the agent-runner may return the ORIGINAL
+      // (broken) session ID.  Saving it would create an infinite failure loop
+      // where every subsequent attempt tries to resume the same bad session.
+      // If the returned session is different from what we sent, keep it (the
+      // agent created a new session before failing).  Otherwise clear it so
+      // the next attempt starts fresh.
+      if (output.newSessionId && output.newSessionId !== sessionId) {
+        sessions[group.folder] = output.newSessionId;
+        setSession(group.folder, output.newSessionId);
+      } else if (output.newSessionId === sessionId) {
+        delete sessions[group.folder];
+        clearSession(group.folder);
+        logger.info(
+          { group: group.name },
+          'Cleared stale session after container error',
+        );
+      }
       logger.error(
         { group: group.name, error: output.error },
         'Container agent error',
       );
       return 'error';
+    }
+
+    if (output.newSessionId) {
+      sessions[group.folder] = output.newSessionId;
+      setSession(group.folder, output.newSessionId);
     }
 
     return 'success';
@@ -439,7 +480,8 @@ async function startMessageLoop(): Promise<void> {
     } catch (err) {
       logger.error({ err }, 'Error in message loop');
     }
-    await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL));
+    // Wait for either POLL_INTERVAL or an immediate notification from a channel
+    await waitForMessageOrTimeout(POLL_INTERVAL);
   }
 }
 
@@ -482,7 +524,39 @@ async function main(): Promise<void> {
   const shutdown = async (signal: string) => {
     logger.info({ signal }, 'Shutdown signal received');
     proxyServer.close();
-    await queue.shutdown(10000);
+    const activeMessageGroups = await queue.shutdown(10000);
+
+    // Roll back message cursors for groups whose containers were mid-flight.
+    // Without this, messages are "consumed" but never responded to because
+    // the container is killed during restart.
+    if (activeMessageGroups.length > 0) {
+      let anyRolledBack = false;
+      for (const jid of activeMessageGroups) {
+        if (containerHasResponded[jid]) {
+          // Container already sent a response — keep the advanced cursor.
+          // Rolling back here would cause the user to receive a duplicate message on restart.
+          logger.info(
+            { jid },
+            'Skipping cursor rollback — container already responded to user',
+          );
+        } else if (jid in preProcessingCursor) {
+          lastAgentTimestamp[jid] = preProcessingCursor[jid];
+          anyRolledBack = true;
+          logger.info(
+            { jid, cursor: preProcessingCursor[jid] },
+            'Rolled back cursor for active container (no response sent yet)',
+          );
+        }
+      }
+      if (anyRolledBack) {
+        saveState();
+        logger.info(
+          { groups: activeMessageGroups },
+          'Rolled back message cursors for groups with active containers',
+        );
+      }
+    }
+
     for (const ch of channels) await ch.disconnect();
     process.exit(0);
   };
@@ -518,6 +592,7 @@ async function main(): Promise<void> {
       isGroup?: boolean,
     ) => storeChatMetadata(chatJid, timestamp, name, channel, isGroup),
     registeredGroups: () => registeredGroups,
+    getLastTimestamp: (jid: string) => lastAgentTimestamp[jid],
   };
 
   // Create and connect all registered channels.
@@ -579,8 +654,36 @@ async function main(): Promise<void> {
     getAvailableGroups,
     writeGroupsSnapshot: (gf, im, ag, rj) =>
       writeGroupsSnapshot(gf, im, ag, rj),
+    runDigest: async (type: string, date?: string) => {
+      const deps = getIntegrationDeps();
+      if (!deps) throw new Error('Integration not initialized');
+      const validType = ['daily', 'weekly', 'monthly'].includes(type)
+        ? (type as 'daily' | 'weekly' | 'monthly')
+        : 'daily';
+      await triggerManualDigest(validType, deps, date);
+    },
   });
   queue.setProcessMessagesFn(processGroupMessages);
+
+  // Reserve permanent slots for main groups loaded from DB at startup
+  for (const [jid, group] of Object.entries(registeredGroups)) {
+    if (group.isMain) {
+      queue.setNoPreempt(jid);
+      logger.info({ jid, name: group.name }, 'Main group: permanent slot reserved (no idle timeout, no preemption)');
+    }
+  }
+
+  // Notify the user when all retries are exhausted so they know to resend
+  queue.onRetryExhausted = (chatJid) => {
+    const channel = findChannel(channels, chatJid);
+    if (channel) {
+      channel
+        .sendMessage(chatJid, '⚠️ 메시지 처리에 실패했습니다. 다시 시도해주세요.')
+        .catch((err) =>
+          logger.error({ chatJid, err }, 'Failed to send retry-exhausted notification'),
+        );
+    }
+  };
   recoverPendingMessages();
   startMessageLoop().catch((err) => {
     logger.fatal({ err }, 'Message loop crashed unexpectedly');

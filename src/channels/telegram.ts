@@ -3,6 +3,7 @@ import { Bot } from 'grammy';
 import { ASSISTANT_NAME, TELEGRAM_ADMIN_CHAT_ID, TRIGGER_PATTERN } from '../config.js';
 import { readEnvFile } from '../env.js';
 import {
+  approvePendingDigest,
   getIntegrationDeps,
   getSchedulerStatus,
   runBriefing,
@@ -10,6 +11,7 @@ import {
 } from '../integrations/index.js';
 import type { DigestType } from '../integrations/types.js';
 import { logger } from '../logger.js';
+import { notifyNewMessage } from '../message-notifier.js';
 import { registerChannel, ChannelOpts } from './registry.js';
 import {
   Channel,
@@ -149,9 +151,24 @@ export class TelegramChannel implements Channel {
       await ctx.reply('OpenClaw 연동이 아직 활성화되지 않았습니다. (Phase 1)');
     });
 
-    // /run — OpenClaw delegation with scope detection (Phase 1 stub)
+    // /run [subcommand] — admin operations
     this.bot.command('run', async (ctx) => {
-      await ctx.reply('OpenClaw 연동이 아직 활성화되지 않았습니다. (Phase 1)');
+      const sub = (ctx.match || '').trim().toLowerCase();
+
+      if (sub === 'approve') {
+        try {
+          const msg = await approvePendingDigest();
+          await ctx.reply(msg);
+        } catch (err) {
+          logger.error({ err }, '/run approve failed');
+          await ctx.reply(`게시 실패: ${err}`);
+        }
+        return;
+      }
+
+      await ctx.reply(
+        '사용 가능한 /run 명령:\n  /run approve — 대기 중인 Digest를 채널에 게시',
+      );
     });
 
     this.bot.on('message:text', async (ctx) => {
@@ -220,6 +237,7 @@ export class TelegramChannel implements Channel {
         is_from_me: false,
       });
 
+      notifyNewMessage();
       logger.info(
         { chatJid, chatName, sender: senderName },
         'Telegram message stored',
@@ -251,6 +269,7 @@ export class TelegramChannel implements Channel {
         timestamp,
         is_from_me: false,
       });
+      notifyNewMessage();
     };
 
     this.bot.on('message:photo', (ctx) => storeNonText(ctx, '[Photo]'));

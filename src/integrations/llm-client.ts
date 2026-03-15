@@ -1,83 +1,57 @@
 /**
  * LLM client for integration modules.
- * Routes through the credential proxy so no additional API key is needed —
- * uses the same authentication (subscription/OAuth/API key) as the rest of NanoClaw.
+ * Uses the `claude` CLI subprocess — no separate API key needed.
+ * Inherits the same authentication (OAuth/subscription) as the rest of NanoClaw.
  */
-import Anthropic from '@anthropic-ai/sdk';
+import { spawn } from 'child_process';
 
-import { CREDENTIAL_PROXY_PORT } from '../config.js';
-import { detectAuthMode } from '../credential-proxy.js';
-import { readEnvFile } from '../env.js';
 import { logger } from '../logger.js';
 
-let clientInstance: Anthropic | null = null;
-
-function createClient(): Anthropic {
-  const authMode = detectAuthMode();
-
-  if (authMode === 'api-key') {
-    // API key mode: proxy injects x-api-key on every request.
-    // We send a placeholder that the proxy replaces.
-    return new Anthropic({
-      baseURL: `http://127.0.0.1:${CREDENTIAL_PROXY_PORT}`,
-      apiKey: 'proxy-injected',
-    });
-  }
-
-  // OAuth mode: read the real API key or OAuth token from .env
-  // and use it directly (host process is trusted, unlike containers).
-  const secrets = readEnvFile([
-    'ANTHROPIC_API_KEY',
-    'CLAUDE_CODE_OAUTH_TOKEN',
-    'ANTHROPIC_AUTH_TOKEN',
-  ]);
-
-  if (secrets.ANTHROPIC_API_KEY) {
-    return new Anthropic({ apiKey: secrets.ANTHROPIC_API_KEY });
-  }
-
-  // OAuth mode with token — route through proxy which handles the exchange
-  return new Anthropic({
-    baseURL: `http://127.0.0.1:${CREDENTIAL_PROXY_PORT}`,
-    apiKey: 'proxy-injected',
-  });
-}
-
-function getClient(): Anthropic {
-  if (!clientInstance) {
-    clientInstance = createClient();
-  }
-  return clientInstance;
-}
+const CLAUDE_MODEL = 'sonnet';
 
 /**
- * Call Claude with a system prompt and user content.
- * Uses the existing NanoClaw credential proxy — no extra API key needed.
+ * Call Claude with a system prompt and user content via the claude CLI.
+ * Content is passed through stdin to handle large Slack message payloads.
  */
 export async function summarize(
   systemPrompt: string,
   content: string,
-  maxTokens = 2048,
+  _maxTokens = 2048,
 ): Promise<string> {
-  const client = getClient();
+  return new Promise((resolve, reject) => {
+    const proc = spawn('claude', [
+      '-p',
+      '--system-prompt', systemPrompt,
+      '--model', CLAUDE_MODEL,
+      '--no-session-persistence',
+      '--output-format', 'text',
+    ]);
 
-  try {
-    const response = await client.messages.create({
-      model: 'claude-sonnet-4-20250514',
-      max_tokens: maxTokens,
-      system: systemPrompt,
-      messages: [{ role: 'user', content }],
+    let stdout = '';
+    let stderr = '';
+
+    proc.stdout.on('data', (chunk: Buffer) => { stdout += chunk.toString(); });
+    proc.stderr.on('data', (chunk: Buffer) => { stderr += chunk.toString(); });
+
+    proc.on('error', (err) => {
+      logger.error({ err }, 'Failed to spawn claude CLI');
+      reject(err);
     });
 
-    const textBlock = response.content.find((b) => b.type === 'text');
-    return textBlock ? textBlock.text : '';
-  } catch (err) {
-    logger.error({ err }, 'LLM summarize call failed');
-    throw err;
-  }
+    proc.on('close', (code) => {
+      if (code === 0) {
+        resolve(stdout.trim());
+      } else {
+        const errMsg = `claude CLI exited with code ${code}: ${stderr.slice(0, 300)}`;
+        logger.error({ code, stderr: stderr.slice(0, 300) }, 'claude CLI summarize failed');
+        reject(new Error(errMsg));
+      }
+    });
+
+    proc.stdin.write(content);
+    proc.stdin.end();
+  });
 }
 
-/** Reset the cached client (for testing). */
-export function _resetClient(): void {
-  clientInstance = null;
-}
+/** No-op: CLI approach has no persistent client to reset. */
+export function _resetClient(): void {}

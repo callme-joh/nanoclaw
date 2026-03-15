@@ -172,8 +172,9 @@ export function startIntegrationScheduler(deps: IntegrationDeps): void {
 export async function triggerManualDigest(
   type: DigestType,
   deps: IntegrationDeps,
+  date?: string,
 ): Promise<string | null> {
-  return runDigest(type, deps);
+  return runDigest(type, deps, undefined, date);
 }
 
 /** Get scheduler status for /status command. */

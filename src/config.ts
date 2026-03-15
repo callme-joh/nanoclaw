@@ -14,6 +14,7 @@ const envConfig = readEnvFile([
   'DIGEST_POST_CHANNEL',
   'HR_DIGEST_CHANNEL',
   'TELEGRAM_ADMIN_CHAT_ID',
+  'SLACK_ADMIN_USER_ID',
   'NOTION_DB_ID',
   'NOTION_TRIGGER_EMOJI',
 ]);
@@ -105,6 +106,10 @@ export const HR_DIGEST_CHANNEL =
 /** Telegram chat ID for admin DM notifications */
 export const TELEGRAM_ADMIN_CHAT_ID =
   process.env.TELEGRAM_ADMIN_CHAT_ID || envConfig.TELEGRAM_ADMIN_CHAT_ID || '';
+
+/** Slack user ID for admin DM (digest previews, HR digest) */
+export const SLACK_ADMIN_USER_ID =
+  process.env.SLACK_ADMIN_USER_ID || envConfig.SLACK_ADMIN_USER_ID || '';
 
 /** Notion database ID for bookmark sync */
 export const NOTION_DB_ID =

@@ -6,6 +6,7 @@ import { updateChatName } from '../db.js';
 import { readEnvFile } from '../env.js';
 import { handleReaction } from '../integrations/notion-sync.js';
 import { logger } from '../logger.js';
+import { notifyNewMessage } from '../message-notifier.js';
 import { registerChannel, ChannelOpts } from './registry.js';
 import {
   Channel,
@@ -27,12 +28,21 @@ export interface SlackChannelOpts {
   onMessage: OnInboundMessage;
   onChatMetadata: OnChatMetadata;
   registeredGroups: () => Record<string, RegisteredGroup>;
+  /**
+   * Returns the last processed message timestamp for a JID.
+   * Used on startup to catch up on messages missed during downtime.
+   * Slack Socket Mode is event-driven and does NOT re-deliver missed events,
+   * so we must poll history on reconnect to avoid message loss.
+   */
+  getLastTimestamp?: (jid: string) => string | undefined;
 }
 
 export class SlackChannel implements Channel {
   name = 'slack';
 
   private app: App;
+  /** Captor bot app — used for reaction_added events (already in all channels). */
+  private reactionApp: App | undefined;
   private botUserId: string | undefined;
   private connected = false;
   private outgoingQueue: Array<{ jid: string; text: string }> = [];
@@ -46,7 +56,12 @@ export class SlackChannel implements Channel {
 
     // Read tokens from .env (not process.env — keeps secrets off the environment
     // so they don't leak to child processes, matching NanoClaw's security pattern)
-    const env = readEnvFile(['SLACK_BOT_TOKEN', 'SLACK_APP_TOKEN']);
+    const env = readEnvFile([
+      'SLACK_BOT_TOKEN',
+      'SLACK_APP_TOKEN',
+      'DIGEST_BOT_TOKEN',
+      'DIGEST_APP_TOKEN',
+    ]);
     const botToken = env.SLACK_BOT_TOKEN;
     const appToken = env.SLACK_APP_TOKEN;
 
@@ -62,6 +77,29 @@ export class SlackChannel implements Channel {
       socketMode: true,
       logLevel: LogLevel.ERROR,
     });
+
+    // Use captor bot (DIGEST_BOT_TOKEN) for reaction_added events if configured.
+    // The captor bot is already a member of all channels, so its Socket Mode
+    // connection receives reaction events workspace-wide — unlike the main bot
+    // which only gets events for channels it's joined.
+    // Requires: DIGEST_BOT_TOKEN + DIGEST_APP_TOKEN in .env, plus reactions:read
+    // and reactions:write scopes on the captor bot's Slack app.
+    const digestBotToken = env.DIGEST_BOT_TOKEN;
+    const digestAppToken = env.DIGEST_APP_TOKEN;
+    if (digestBotToken && digestAppToken) {
+      this.reactionApp = new App({
+        token: digestBotToken,
+        appToken: digestAppToken,
+        socketMode: true,
+        logLevel: LogLevel.ERROR,
+      });
+      this.setupReactionHandlers(this.reactionApp);
+      logger.info('Captor bot reaction app configured (DIGEST_BOT_TOKEN + DIGEST_APP_TOKEN)');
+    } else {
+      // Fall back to main bot — only works for channels it's a member of
+      this.setupReactionHandlers(this.app);
+      logger.warn('DIGEST_APP_TOKEN not set — reaction_added events limited to channels main bot has joined');
+    }
 
     this.setupEventHandlers();
   }
@@ -129,10 +167,19 @@ export class SlackChannel implements Channel {
         is_from_me: isBotMessage,
         is_bot_message: isBotMessage,
       });
+      notifyNewMessage();
     });
 
+  }
+
+  /**
+   * Register the reaction_added handler on the given Slack App instance.
+   * Called with the captor bot App (preferred — already in all channels) or
+   * the main bot App as a fallback.
+   */
+  private setupReactionHandlers(app: App): void {
     // Notion sync: reaction_added → save bookmarked messages to Notion
-    this.app.event('reaction_added', async ({ event }) => {
+    app.event('reaction_added', async ({ event }) => {
       if (event.reaction !== NOTION_TRIGGER_EMOJI) return;
       if (!event.item || event.item.type !== 'message') return;
 
@@ -145,7 +192,7 @@ export class SlackChannel implements Channel {
             messageTs: item.ts,
             userId: event.user,
           },
-          this.app.client,
+          app.client,
         );
       } catch (err) {
         logger.error({ err, event }, 'Failed to handle Slack reaction');
@@ -160,6 +207,16 @@ export class SlackChannel implements Channel {
 
   async connect(): Promise<void> {
     await this.app.start();
+    if (this.reactionApp) {
+      await this.reactionApp.start();
+      // Verify captor bot identity and confirm Socket Mode connection
+      try {
+        const captorAuth = await this.reactionApp.client.auth.test();
+        logger.info({ captorBotUserId: captorAuth.user_id, captorBotName: captorAuth.user }, 'Captor bot reaction app connected');
+      } catch (err) {
+        logger.error({ err }, 'Captor bot reaction app failed to authenticate');
+      }
+    }
 
     // Get bot's own user ID for self-message detection.
     // Resolve this BEFORE setting connected=true so that messages arriving
@@ -182,6 +239,11 @@ export class SlackChannel implements Channel {
 
     // Sync channel names on startup
     await this.syncChannelMetadata();
+
+    // Catch up on messages sent while the bot was offline.
+    // Slack Socket Mode is purely event-driven — missed events are gone.
+    // This polls recent history to recover them before the main loop starts.
+    await this.syncMissedMessages();
   }
 
   async sendMessage(jid: string, text: string): Promise<void> {
@@ -228,6 +290,9 @@ export class SlackChannel implements Channel {
 
   async disconnect(): Promise<void> {
     this.connected = false;
+    if (this.reactionApp) {
+      await this.reactionApp.stop();
+    }
     await this.app.stop();
   }
 
@@ -236,6 +301,117 @@ export class SlackChannel implements Channel {
   // doesn't need channel-specific branching.
   async setTyping(_jid: string, _isTyping: boolean): Promise<void> {
     // no-op: Slack Bot API has no typing indicator endpoint
+  }
+
+  /**
+   * Catch up on messages sent while the bot was offline.
+   *
+   * Slack Socket Mode is purely event-driven: events that arrive when no
+   * socket is active are permanently lost. This method polls each registered
+   * channel's recent history on startup so the main loop's
+   * recoverPendingMessages() can find and process any missed user messages.
+   *
+   * Uses the per-channel agent cursor (getLastTimestamp) as the oldest bound
+   * so we only fetch what hasn't been processed yet, falling back to a 24-hour
+   * window when no cursor exists.
+   */
+  async syncMissedMessages(): Promise<void> {
+    const groups = this.opts.registeredGroups();
+    const LOOKBACK_SECS = 24 * 3600;
+    const defaultOldest = Date.now() / 1000 - LOOKBACK_SECS;
+
+    for (const [jid] of Object.entries(groups)) {
+      if (!jid.startsWith('slack:')) continue;
+      const channelId = jid.replace(/^slack:/, '');
+
+      // Use the last processed cursor as the oldest bound, or fall back to 24h
+      let oldest: number = defaultOldest;
+      if (this.opts.getLastTimestamp) {
+        const lastTs = this.opts.getLastTimestamp(jid);
+        if (lastTs) {
+          oldest = new Date(lastTs).getTime() / 1000;
+        }
+      }
+
+      try {
+        const resp = await this.app.client.conversations.history({
+          channel: channelId,
+          oldest: String(oldest),
+          limit: 200,
+        });
+
+        const messages = resp.messages || [];
+        if (messages.length === 0) continue;
+
+        // History returns newest-first; process in chronological order
+        const isDmChannel = channelId.startsWith('D');
+        let storedCount = 0;
+
+        for (const msg of [...messages].reverse()) {
+          if (!msg.text || !msg.ts) continue;
+
+          const subtype = (msg as { subtype?: string }).subtype;
+          if (subtype && subtype !== 'bot_message') continue;
+
+          const timestamp = new Date(parseFloat(msg.ts) * 1000).toISOString();
+          const isBotMessage =
+            !!(msg as { bot_id?: string }).bot_id ||
+            msg.user === this.botUserId;
+
+          let senderName: string;
+          if (isBotMessage) {
+            senderName = ASSISTANT_NAME;
+          } else {
+            senderName =
+              (msg.user ? await this.resolveUserName(msg.user) : undefined) ||
+              msg.user ||
+              'unknown';
+          }
+
+          let content = msg.text;
+          if (this.botUserId && !isBotMessage) {
+            const mentionPattern = `<@${this.botUserId}>`;
+            if (
+              content.includes(mentionPattern) &&
+              !TRIGGER_PATTERN.test(content)
+            ) {
+              content = `@${ASSISTANT_NAME} ${content}`;
+            }
+          }
+
+          this.opts.onChatMetadata(
+            jid,
+            timestamp,
+            undefined,
+            'slack',
+            !isDmChannel,
+          );
+          this.opts.onMessage(jid, {
+            id: msg.ts,
+            chat_jid: jid,
+            sender: msg.user || (msg as { bot_id?: string }).bot_id || '',
+            sender_name: senderName,
+            content,
+            timestamp,
+            is_from_me: isBotMessage,
+            is_bot_message: isBotMessage,
+          });
+          storedCount++;
+        }
+
+        if (storedCount > 0) {
+          logger.info(
+            { channelId, storedCount },
+            'Synced missed Slack messages on startup',
+          );
+        }
+      } catch (err) {
+        logger.warn(
+          { channelId, err },
+          'Failed to sync missed Slack messages on startup',
+        );
+      }
+    }
   }
 
   /**

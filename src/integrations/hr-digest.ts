@@ -9,8 +9,7 @@ import path from 'path';
 import { WebClient } from '@slack/web-api';
 
 import {
-  DIGEST_CHANNEL_IDS,
-  HR_DIGEST_CHANNEL,
+  SLACK_ADMIN_USER_ID,
   GROUPS_DIR,
   TELEGRAM_ADMIN_CHAT_ID,
   DATA_DIR,
@@ -69,20 +68,16 @@ export async function runHrDigest(
 
   const analysis = await summarize(fullPrompt, messagesText);
 
-  // Post to private HR Slack channel
-  if (HR_DIGEST_CHANNEL) {
-    await deps.sendToSlack(HR_DIGEST_CHANNEL, `👥 HR Digest\n\n${analysis}`);
+  // HR Digest: DM only (Slack DM to admin user, no channel post)
+  if (SLACK_ADMIN_USER_ID) {
+    await deps.sendSlackDm(SLACK_ADMIN_USER_ID, `👥 HR Digest\n\n${analysis}`);
   }
 
-  // Send to admin Telegram DM only
+  // Send full analysis to Telegram admin (private, no approval needed)
   if (TELEGRAM_ADMIN_CHAT_ID) {
-    const truncated = analysis.length > 300
-      ? analysis.slice(0, 300) + '...'
-      : analysis;
-    await deps.sendToTelegram(
-      TELEGRAM_ADMIN_CHAT_ID,
-      `👥 HR Digest\n\n${truncated}`,
-    );
+    const preview =
+      analysis.length > 600 ? analysis.slice(0, 600) + '…' : analysis;
+    await deps.sendToTelegram(TELEGRAM_ADMIN_CHAT_ID, `👥 HR Digest\n\n${preview}`);
   }
 
   // Archive

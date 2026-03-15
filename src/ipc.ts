@@ -22,6 +22,8 @@ export interface IpcDeps {
     availableGroups: AvailableGroup[],
     registeredJids: Set<string>,
   ) => void;
+  /** Trigger a digest run (daily/weekly/monthly). Main group only. */
+  runDigest?: (type: string, date?: string) => Promise<void>;
 }
 
 let ipcWatcherRunning = false;
@@ -446,6 +448,25 @@ export async function processTaskIpc(
           { data },
           'Invalid register_group request - missing required fields',
         );
+      }
+      break;
+
+    case 'run_digest':
+      // Only main group can trigger digests
+      if (!isMain) {
+        logger.warn({ sourceGroup }, 'Unauthorized run_digest attempt blocked');
+        break;
+      }
+      if (deps.runDigest) {
+        const d = data as { digestType?: string; date?: string };
+        const digestType = d.digestType || 'daily';
+        const digestDate = d.date; // optional "YYYY-MM-DD" in KST
+        logger.info({ sourceGroup, digestType, digestDate }, 'Digest triggered via IPC');
+        deps.runDigest(digestType, digestDate).catch((err) => {
+          logger.error({ err, digestType, digestDate }, 'IPC-triggered digest failed');
+        });
+      } else {
+        logger.warn('run_digest requested but no runDigest handler registered');
       }
       break;
 

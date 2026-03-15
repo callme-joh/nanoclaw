@@ -12,12 +12,14 @@ import { WebClient } from '@slack/web-api';
 import {
   DIGEST_CHANNEL_IDS,
   DIGEST_POST_CHANNEL,
+  SLACK_ADMIN_USER_ID,
   GROUPS_DIR,
   TELEGRAM_ADMIN_CHAT_ID,
   DATA_DIR,
 } from '../config.js';
 import { logger } from '../logger.js';
 import { summarize } from './llm-client.js';
+import { setPendingApproval } from './approval-store.js';
 import type { DigestResult, DigestType, IntegrationDeps } from './types.js';
 
 // ── Prompts per digest type ──
@@ -61,7 +63,26 @@ const PROMPTS: Record<DigestType, string> = {
 
 // ── Time ranges per digest type ──
 
-function getTimeRange(type: DigestType): { oldest: string; label: string } {
+/**
+ * Compute Slack API oldest/latest timestamps.
+ * @param type   Digest type (daily / weekly / monthly)
+ * @param date   Optional ISO date string "YYYY-MM-DD" in KST for a specific day.
+ *               When provided, returns the full KST day regardless of `type`.
+ */
+function getTimeRange(
+  type: DigestType,
+  date?: string,
+): { oldest: string; latest?: string; label: string } {
+  if (date) {
+    // Parse as a KST day (UTC+9): YYYY-MM-DD 00:00 KST → YYYY-MM-DD 23:59:59 KST
+    const startKst = new Date(`${date}T00:00:00+09:00`);
+    const endKst = new Date(`${date}T23:59:59+09:00`);
+    return {
+      oldest: String(startKst.getTime() / 1000),
+      latest: String(endKst.getTime() / 1000),
+      label: `${date} (KST)`,
+    };
+  }
   const now = Date.now() / 1000;
   switch (type) {
     case 'daily':
@@ -80,6 +101,7 @@ async function fetchSlackMessages(
   slackClient: WebClient,
   channelIds: string[],
   oldest: string,
+  latest?: string,
 ): Promise<{ channel: string; messages: string[] }[]> {
   const results: { channel: string; messages: string[] }[] = [];
 
@@ -88,6 +110,7 @@ async function fetchSlackMessages(
       const resp = await slackClient.conversations.history({
         channel: channelId,
         oldest,
+        ...(latest ? { latest } : {}),
         limit: 500,
       });
 
@@ -162,6 +185,7 @@ export async function runDigest(
   type: DigestType,
   deps: IntegrationDeps,
   channelIds?: string[],
+  date?: string,
 ): Promise<string | null> {
   const slackClient = deps.getSlackClient();
   if (!slackClient) {
@@ -175,11 +199,11 @@ export async function runDigest(
     return null;
   }
 
-  const { oldest, label } = getTimeRange(type);
-  logger.info({ type, channels: targetChannels.length, label }, 'Starting digest');
+  const { oldest, latest, label } = getTimeRange(type, date);
+  logger.info({ type, date, channels: targetChannels.length, label }, 'Starting digest');
 
   // 1. Fetch Slack messages
-  const data = await fetchSlackMessages(slackClient, targetChannels, oldest);
+  const data = await fetchSlackMessages(slackClient, targetChannels, oldest, latest);
   const totalMessages = data.reduce((sum, d) => sum + d.messages.length, 0);
 
   if (totalMessages === 0) {
@@ -200,19 +224,29 @@ export async function runDigest(
     type === 'weekly' ? '📊 Weekly Digest' : '📈 Monthly Digest';
   const fullText = `${header}\n\n${summary}`;
 
-  // Post to Slack digest channel
-  if (DIGEST_POST_CHANNEL) {
-    await deps.sendToSlack(DIGEST_POST_CHANNEL, fullText);
+  // Send full text to admin via Slack DM
+  if (SLACK_ADMIN_USER_ID) {
+    await deps.sendSlackDm(SLACK_ADMIN_USER_ID, fullText);
   }
 
-  // Send to Telegram admin DM
+  // Hold digest pending approval before posting to the channel
+  if (DIGEST_POST_CHANNEL) {
+    setPendingApproval({
+      type,
+      fullText,
+      targetChannelId: DIGEST_POST_CHANNEL,
+      generatedAt: new Date().toISOString(),
+    });
+  }
+
+  // Send full digest to Telegram (max 4096 chars — our summaries are well within this)
   if (TELEGRAM_ADMIN_CHAT_ID) {
-    const truncated = summary.length > 500
-      ? summary.slice(0, 500) + '...'
-      : summary;
+    const approveHint = DIGEST_POST_CHANNEL
+      ? '\n\n✅ 채널 게시: /run approve'
+      : '';
     await deps.sendToTelegram(
       TELEGRAM_ADMIN_CHAT_ID,
-      `${header} 완료\n\n${truncated}`,
+      `${header}\n\n${summary}${approveHint}`,
     );
   }
 

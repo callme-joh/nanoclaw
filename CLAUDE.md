@@ -54,15 +54,19 @@ npm run build        # Compile TypeScript
 
 Service management:
 ```bash
-# macOS (launchd)
-launchctl load ~/Library/LaunchAgents/com.nanoclaw.plist
-launchctl unload ~/Library/LaunchAgents/com.nanoclaw.plist
+# macOS (launchd) — currently in use
 launchctl kickstart -k gui/$(id -u)/com.nanoclaw  # restart
+launchctl stop com.nanoclaw                         # stop
+launchctl start com.nanoclaw                        # start
+tail -f ~/nanoclaw/logs/nanoclaw.log                # logs
+
+# First-time load (if plist not yet loaded)
+launchctl load ~/Library/LaunchAgents/com.nanoclaw.plist
 
 # Linux (systemd)
+systemctl --user restart nanoclaw
 systemctl --user start nanoclaw
 systemctl --user stop nanoclaw
-systemctl --user restart nanoclaw
 ```
 
 ## Troubleshooting

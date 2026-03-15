@@ -2,6 +2,8 @@
 export interface IntegrationDeps {
   /** Send a message to a Slack channel. channelId is raw Slack ID (no prefix). */
   sendToSlack: (channelId: string, text: string) => Promise<void>;
+  /** Send a Slack DM to a user by Slack user ID (e.g. U091M9MJN). */
+  sendSlackDm: (userId: string, text: string) => Promise<void>;
   /** Send a message to a Telegram chat. chatId is raw numeric string (no prefix). */
   sendToTelegram: (chatId: string, text: string) => Promise<void>;
   /** Get a Slack WebClient for fetching messages. */

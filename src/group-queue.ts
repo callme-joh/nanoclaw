@@ -34,6 +34,18 @@ export class GroupQueue {
   private processMessagesFn: ((groupJid: string) => Promise<boolean>) | null =
     null;
   private shuttingDown = false;
+  /**
+   * Groups in this set are never preempted when other groups are waiting.
+   * Their containers stay alive indefinitely (no idle timeout from the orchestrator).
+   */
+  private noPreemptGroups = new Set<string>();
+  /** Called when a group exhausts all retries so the caller can notify the user. */
+  onRetryExhausted: ((groupJid: string) => void) | null = null;
+
+  /** Mark a group as no-preempt (e.g. the main communication group). */
+  setNoPreempt(groupJid: string): void {
+    this.noPreemptGroups.add(groupJid);
+  }
 
   private getGroup(groupJid: string): GroupState {
     let state = this.groups.get(groupJid);
@@ -143,12 +155,25 @@ export class GroupQueue {
 
   /**
    * Mark the container as idle-waiting (finished work, waiting for IPC input).
-   * If tasks are pending, preempt the idle container immediately.
+   * If tasks are pending or other groups are waiting for a slot, preempt
+   * the idle container immediately to free up concurrency.
    */
   notifyIdle(groupJid: string): void {
     const state = this.getGroup(groupJid);
     state.idleWaiting = true;
+
     if (state.pendingTasks.length > 0) {
+      this.closeStdin(groupJid);
+      return;
+    }
+
+    // Free the slot for other groups waiting in the queue.
+    // No-preempt groups (e.g. main communication group) keep their slot permanently.
+    if (this.waitingGroups.length > 0 && !this.noPreemptGroups.has(groupJid)) {
+      logger.info(
+        { groupJid, waitingCount: this.waitingGroups.length },
+        'Closing idle container to free slot for waiting groups',
+      );
       this.closeStdin(groupJid);
     }
   }
@@ -268,6 +293,7 @@ export class GroupQueue {
         'Max retries exceeded, dropping messages (will retry on next incoming message)',
       );
       state.retryCount = 0;
+      this.onRetryExhausted?.(groupJid);
       return;
     }
 
@@ -344,16 +370,27 @@ export class GroupQueue {
     }
   }
 
-  async shutdown(_gracePeriodMs: number): Promise<void> {
+  /**
+   * Shut down the queue. Returns list of groupJids that had active
+   * non-task containers (i.e. processing user messages) so the caller
+   * can roll back message cursors to avoid message loss on restart.
+   */
+  async shutdown(_gracePeriodMs: number): Promise<string[]> {
     this.shuttingDown = true;
 
     // Count active containers but don't kill them — they'll finish on their own
     // via idle timeout or container timeout. The --rm flag cleans them up on exit.
     // This prevents WhatsApp reconnection restarts from killing working agents.
     const activeContainers: string[] = [];
+    const activeMessageGroups: string[] = [];
     for (const [jid, state] of this.groups) {
       if (state.process && !state.process.killed && state.containerName) {
         activeContainers.push(state.containerName);
+        // Non-task containers are processing user messages whose cursor
+        // was already advanced. We need to signal the caller to roll back.
+        if (!state.isTaskContainer) {
+          activeMessageGroups.push(jid);
+        }
       }
     }
 
@@ -361,5 +398,7 @@ export class GroupQueue {
       { activeCount: this.activeCount, detachedContainers: activeContainers },
       'GroupQueue shutting down (containers detached, not killed)',
     );
+
+    return activeMessageGroups;
   }
 }
