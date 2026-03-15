@@ -4,6 +4,8 @@
  * Reads context from environment variables, writes IPC files for the host.
  */
 
+import http from 'http';
+
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
@@ -332,6 +334,121 @@ Use available_groups.json to find the JID for a group. The folder name must be c
     };
   },
 );
+
+// ── GWS CLI proxy tool ──
+
+/** POST JSON to a URL and return parsed response. */
+function httpPostJson(
+  url: string,
+  body: object,
+  timeoutMs = 35_000,
+): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    const urlObj = new URL(url);
+    const postData = JSON.stringify(body);
+
+    const req = http.request(
+      {
+        hostname: urlObj.hostname,
+        port: urlObj.port,
+        path: urlObj.pathname,
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Content-Length': Buffer.byteLength(postData),
+        },
+        timeout: timeoutMs,
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (chunk: Buffer) => chunks.push(chunk));
+        res.on('end', () => {
+          try {
+            resolve(JSON.parse(Buffer.concat(chunks).toString('utf-8')));
+          } catch {
+            reject(new Error('Failed to parse GWS proxy response'));
+          }
+        });
+      },
+    );
+
+    req.on('error', (err) => reject(err));
+    req.on('timeout', () => {
+      req.destroy();
+      reject(new Error('GWS proxy request timed out'));
+    });
+
+    req.write(postData);
+    req.end();
+  });
+}
+
+const GWS_PROXY_URL = process.env.GWS_PROXY_URL;
+
+if (GWS_PROXY_URL) {
+  server.tool(
+    'gws',
+    `Execute Google Workspace commands via the host's gws CLI. Returns JSON data.
+
+Available operations:
+- calendar_agenda: Get today's calendar events
+  Params: calendar (string, optional), timezone (string, optional, default "Asia/Seoul")
+- gmail_triage: Get unread/important emails
+  Params: max (number 1-50, optional), query (string, optional, e.g. "is:unread is:important")
+
+Examples:
+  { operation: "calendar_agenda", params: { timezone: "Asia/Seoul" } }
+  { operation: "gmail_triage", params: { max: 5, query: "is:unread" } }`,
+    {
+      operation: z
+        .enum(['calendar_agenda', 'gmail_triage'])
+        .describe('The GWS operation to execute'),
+      params: z
+        .record(z.string(), z.unknown())
+        .optional()
+        .describe('Operation-specific parameters'),
+    },
+    async (args) => {
+      try {
+        const response = (await httpPostJson(`${GWS_PROXY_URL}/gws`, {
+          operation: args.operation,
+          params: args.params || {},
+        })) as { success: boolean; data?: unknown; error?: string };
+
+        if (response.success) {
+          return {
+            content: [
+              {
+                type: 'text' as const,
+                text: JSON.stringify(response.data, null, 2),
+              },
+            ],
+          };
+        } else {
+          return {
+            content: [
+              {
+                type: 'text' as const,
+                text: `GWS error: ${response.error}`,
+              },
+            ],
+            isError: true,
+          };
+        }
+      } catch (err) {
+        return {
+          content: [
+            {
+              type: 'text' as const,
+              text: `GWS proxy unreachable: ${err instanceof Error ? err.message : String(err)}`,
+            },
+          ],
+          isError: true,
+        };
+      }
+    },
+  );
+}
 
 // Start the stdio transport
 const transport = new StdioServerTransport();

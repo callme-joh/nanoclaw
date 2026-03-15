@@ -13,6 +13,7 @@ import {
   CREDENTIAL_PROXY_PORT,
   DATA_DIR,
   GROUPS_DIR,
+  GWS_PROXY_PORT,
   IDLE_TIMEOUT,
   TIMEZONE,
 } from './config.js';
@@ -225,6 +226,12 @@ function buildContainerArgs(
   args.push(
     '-e',
     `ANTHROPIC_BASE_URL=http://${CONTAINER_HOST_GATEWAY}:${CREDENTIAL_PROXY_PORT}`,
+  );
+
+  // Route gws CLI calls through the host-side GWS proxy
+  args.push(
+    '-e',
+    `GWS_PROXY_URL=http://${CONTAINER_HOST_GATEWAY}:${GWS_PROXY_PORT}`,
   );
 
   // Mirror the host's auth method with a placeholder value.
