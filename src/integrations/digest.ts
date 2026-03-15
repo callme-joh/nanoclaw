@@ -152,7 +152,8 @@ function formatMessagesForLlm(
   if (data.length === 0) return '';
 
   const sections = data.map(
-    (d) => `## #${d.channel} (${d.messages.length}건)\n${d.messages.join('\n')}`,
+    (d) =>
+      `## #${d.channel} (${d.messages.length}건)\n${d.messages.join('\n')}`,
   );
   return `# 슬랙 채널 메시지 (${label})\n\n${sections.join('\n\n')}`;
 }
@@ -200,10 +201,18 @@ export async function runDigest(
   }
 
   const { oldest, latest, label } = getTimeRange(type, date);
-  logger.info({ type, date, channels: targetChannels.length, label }, 'Starting digest');
+  logger.info(
+    { type, date, channels: targetChannels.length, label },
+    'Starting digest',
+  );
 
   // 1. Fetch Slack messages
-  const data = await fetchSlackMessages(slackClient, targetChannels, oldest, latest);
+  const data = await fetchSlackMessages(
+    slackClient,
+    targetChannels,
+    oldest,
+    latest,
+  );
   const totalMessages = data.reduce((sum, d) => sum + d.messages.length, 0);
 
   if (totalMessages === 0) {
@@ -220,8 +229,12 @@ export async function runDigest(
   const summary = await summarize(fullSystemPrompt, messagesText);
 
   // 3. Format and distribute
-  const header = type === 'daily' ? '📋 Daily Digest' :
-    type === 'weekly' ? '📊 Weekly Digest' : '📈 Monthly Digest';
+  const header =
+    type === 'daily'
+      ? '📋 Daily Digest'
+      : type === 'weekly'
+        ? '📊 Weekly Digest'
+        : '📈 Monthly Digest';
   const fullText = `${header}\n\n${summary}`;
 
   // Send full text to admin via Slack DM
@@ -287,9 +300,10 @@ export async function runBriefing(
     return '해당 채널에 지정 기간 동안 메시지가 없습니다.';
   }
 
-  const label = periodHours <= 24
-    ? `최근 ${periodHours}시간`
-    : `최근 ${Math.round(periodHours / 24)}일`;
+  const label =
+    periodHours <= 24
+      ? `최근 ${periodHours}시간`
+      : `최근 ${Math.round(periodHours / 24)}일`;
   const messagesText = formatMessagesForLlm(data, label);
   const systemPrompt = loadSecretaryPrompt();
   const briefPrompt = `아래 슬랙 채널 메시지를 브리핑해줘. 핵심 내용을 간결하게 정리하고, 중요도 순으로 나열해줘. 한국어로 작성.`;

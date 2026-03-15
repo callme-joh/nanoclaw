@@ -78,7 +78,8 @@ export async function handleReaction(
     try {
       if (msg.user) {
         const userInfo = await slackClient.users.info({ user: msg.user });
-        authorName = userInfo.user?.real_name || userInfo.user?.name || msg.user;
+        authorName =
+          userInfo.user?.real_name || userInfo.user?.name || msg.user;
       }
     } catch {
       /* fallback to user ID */
@@ -119,10 +120,10 @@ export async function handleReaction(
             },
           ],
         },
-        '출처': {
+        출처: {
           select: { name: '슬랙' },
         },
-        '날짜': {
+        날짜: {
           date: { start: msgDate },
         },
       },

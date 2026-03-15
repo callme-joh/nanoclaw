@@ -21,17 +21,24 @@ export async function summarize(
   return new Promise((resolve, reject) => {
     const proc = spawn('claude', [
       '-p',
-      '--system-prompt', systemPrompt,
-      '--model', CLAUDE_MODEL,
+      '--system-prompt',
+      systemPrompt,
+      '--model',
+      CLAUDE_MODEL,
       '--no-session-persistence',
-      '--output-format', 'text',
+      '--output-format',
+      'text',
     ]);
 
     let stdout = '';
     let stderr = '';
 
-    proc.stdout.on('data', (chunk: Buffer) => { stdout += chunk.toString(); });
-    proc.stderr.on('data', (chunk: Buffer) => { stderr += chunk.toString(); });
+    proc.stdout.on('data', (chunk: Buffer) => {
+      stdout += chunk.toString();
+    });
+    proc.stderr.on('data', (chunk: Buffer) => {
+      stderr += chunk.toString();
+    });
 
     proc.on('error', (err) => {
       logger.error({ err }, 'Failed to spawn claude CLI');
@@ -43,7 +50,10 @@ export async function summarize(
         resolve(stdout.trim());
       } else {
         const errMsg = `claude CLI exited with code ${code}: ${stderr.slice(0, 300)}`;
-        logger.error({ code, stderr: stderr.slice(0, 300) }, 'claude CLI summarize failed');
+        logger.error(
+          { code, stderr: stderr.slice(0, 300) },
+          'claude CLI summarize failed',
+        );
         reject(new Error(errMsg));
       }
     });

@@ -77,7 +77,10 @@ export async function runHrDigest(
   if (TELEGRAM_ADMIN_CHAT_ID) {
     const preview =
       analysis.length > 600 ? analysis.slice(0, 600) + '…' : analysis;
-    await deps.sendToTelegram(TELEGRAM_ADMIN_CHAT_ID, `👥 HR Digest\n\n${preview}`);
+    await deps.sendToTelegram(
+      TELEGRAM_ADMIN_CHAT_ID,
+      `👥 HR Digest\n\n${preview}`,
+    );
   }
 
   // Archive
@@ -86,7 +89,11 @@ export async function runHrDigest(
   const date = new Date().toISOString().slice(0, 10);
   fs.writeFileSync(
     path.join(dir, `${date}.json`),
-    JSON.stringify({ analysis, generatedAt: new Date().toISOString() }, null, 2),
+    JSON.stringify(
+      { analysis, generatedAt: new Date().toISOString() },
+      null,
+      2,
+    ),
     'utf-8',
   );
 

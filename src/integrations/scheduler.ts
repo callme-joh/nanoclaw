@@ -71,7 +71,11 @@ export function registerJobs(deps: IntegrationDeps): void {
     fn: async () => {
       // Only run on the actual last day of the month
       const now = new Date();
-      const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+      const lastDay = new Date(
+        now.getFullYear(),
+        now.getMonth() + 1,
+        0,
+      ).getDate();
       if (now.getDate() !== lastDay) {
         logger.debug('Not last day of month, skipping monthly digest');
         return;

@@ -1,7 +1,11 @@
 import { App, LogLevel } from '@slack/bolt';
 import type { GenericMessageEvent, BotMessageEvent } from '@slack/types';
 
-import { ASSISTANT_NAME, NOTION_TRIGGER_EMOJI, TRIGGER_PATTERN } from '../config.js';
+import {
+  ASSISTANT_NAME,
+  NOTION_TRIGGER_EMOJI,
+  TRIGGER_PATTERN,
+} from '../config.js';
 import { updateChatName } from '../db.js';
 import { readEnvFile } from '../env.js';
 import { handleReaction } from '../integrations/notion-sync.js';
@@ -94,11 +98,15 @@ export class SlackChannel implements Channel {
         logLevel: LogLevel.ERROR,
       });
       this.setupReactionHandlers(this.reactionApp);
-      logger.info('Captor bot reaction app configured (DIGEST_BOT_TOKEN + DIGEST_APP_TOKEN)');
+      logger.info(
+        'Captor bot reaction app configured (DIGEST_BOT_TOKEN + DIGEST_APP_TOKEN)',
+      );
     } else {
       // Fall back to main bot — only works for channels it's a member of
       this.setupReactionHandlers(this.app);
-      logger.warn('DIGEST_APP_TOKEN not set — reaction_added events limited to channels main bot has joined');
+      logger.warn(
+        'DIGEST_APP_TOKEN not set — reaction_added events limited to channels main bot has joined',
+      );
     }
 
     this.setupEventHandlers();
@@ -133,8 +141,7 @@ export class SlackChannel implements Channel {
       const groups = this.opts.registeredGroups();
       if (!groups[jid]) return;
 
-      const isBotMessage =
-        !!msg.bot_id || msg.user === this.botUserId;
+      const isBotMessage = !!msg.bot_id || msg.user === this.botUserId;
 
       let senderName: string;
       if (isBotMessage) {
@@ -152,7 +159,10 @@ export class SlackChannel implements Channel {
       let content = msg.text;
       if (this.botUserId && !isBotMessage) {
         const mentionPattern = `<@${this.botUserId}>`;
-        if (content.includes(mentionPattern) && !TRIGGER_PATTERN.test(content)) {
+        if (
+          content.includes(mentionPattern) &&
+          !TRIGGER_PATTERN.test(content)
+        ) {
           content = `@${ASSISTANT_NAME} ${content}`;
         }
       }
@@ -169,7 +179,6 @@ export class SlackChannel implements Channel {
       });
       notifyNewMessage();
     });
-
   }
 
   /**
@@ -212,7 +221,13 @@ export class SlackChannel implements Channel {
       // Verify captor bot identity and confirm Socket Mode connection
       try {
         const captorAuth = await this.reactionApp.client.auth.test();
-        logger.info({ captorBotUserId: captorAuth.user_id, captorBotName: captorAuth.user }, 'Captor bot reaction app connected');
+        logger.info(
+          {
+            captorBotUserId: captorAuth.user_id,
+            captorBotName: captorAuth.user,
+          },
+          'Captor bot reaction app connected',
+        );
       } catch (err) {
         logger.error({ err }, 'Captor bot reaction app failed to authenticate');
       }
@@ -226,10 +241,7 @@ export class SlackChannel implements Channel {
       this.botUserId = auth.user_id as string;
       logger.info({ botUserId: this.botUserId }, 'Connected to Slack');
     } catch (err) {
-      logger.warn(
-        { err },
-        'Connected to Slack but failed to get bot user ID',
-      );
+      logger.warn({ err }, 'Connected to Slack but failed to get bot user ID');
     }
 
     this.connected = true;
@@ -448,9 +460,7 @@ export class SlackChannel implements Channel {
     }
   }
 
-  private async resolveUserName(
-    userId: string,
-  ): Promise<string | undefined> {
+  private async resolveUserName(userId: string): Promise<string | undefined> {
     if (!userId) return undefined;
 
     const cached = this.userNameCache.get(userId);

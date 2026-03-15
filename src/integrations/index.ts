@@ -7,7 +7,11 @@ import { WebClient } from '@slack/web-api';
 import { readEnvFile } from '../env.js';
 import { logger } from '../logger.js';
 import { Channel } from '../types.js';
-import { startIntegrationScheduler, getSchedulerStatus, triggerManualDigest } from './scheduler.js';
+import {
+  startIntegrationScheduler,
+  getSchedulerStatus,
+  triggerManualDigest,
+} from './scheduler.js';
 import { runBriefing } from './digest.js';
 import { getPendingApproval, clearPendingApproval } from './approval-store.js';
 import type { IntegrationDeps, DigestType } from './types.js';
@@ -30,7 +34,9 @@ function getSlackClient(): WebClient | null {
   const secrets = readEnvFile(['DIGEST_BOT_TOKEN', 'SLACK_BOT_TOKEN']);
   const token = secrets.DIGEST_BOT_TOKEN || secrets.SLACK_BOT_TOKEN;
   if (!token) {
-    logger.warn('No Slack token available for digest (set DIGEST_BOT_TOKEN or SLACK_BOT_TOKEN)');
+    logger.warn(
+      'No Slack token available for digest (set DIGEST_BOT_TOKEN or SLACK_BOT_TOKEN)',
+    );
     return null;
   }
 

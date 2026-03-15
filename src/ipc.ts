@@ -461,9 +461,15 @@ export async function processTaskIpc(
         const d = data as { digestType?: string; date?: string };
         const digestType = d.digestType || 'daily';
         const digestDate = d.date; // optional "YYYY-MM-DD" in KST
-        logger.info({ sourceGroup, digestType, digestDate }, 'Digest triggered via IPC');
+        logger.info(
+          { sourceGroup, digestType, digestDate },
+          'Digest triggered via IPC',
+        );
         deps.runDigest(digestType, digestDate).catch((err) => {
-          logger.error({ err, digestType, digestDate }, 'IPC-triggered digest failed');
+          logger.error(
+            { err, digestType, digestDate },
+            'IPC-triggered digest failed',
+          );
         });
       } else {
         logger.warn('run_digest requested but no runDigest handler registered');

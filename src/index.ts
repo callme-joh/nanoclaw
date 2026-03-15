@@ -47,7 +47,11 @@ import { GroupQueue } from './group-queue.js';
 import { resolveGroupFolderPath } from './group-folder.js';
 import { waitForMessageOrTimeout } from './message-notifier.js';
 import { startIpcWatcher } from './ipc.js';
-import { startIntegrations, triggerManualDigest, getIntegrationDeps } from './integrations/index.js';
+import {
+  startIntegrations,
+  triggerManualDigest,
+  getIntegrationDeps,
+} from './integrations/index.js';
 import { findChannel, formatMessages, formatOutbound } from './router.js';
 import {
   isSenderAllowed,
@@ -669,7 +673,10 @@ async function main(): Promise<void> {
   for (const [jid, group] of Object.entries(registeredGroups)) {
     if (group.isMain) {
       queue.setNoPreempt(jid);
-      logger.info({ jid, name: group.name }, 'Main group: permanent slot reserved (no idle timeout, no preemption)');
+      logger.info(
+        { jid, name: group.name },
+        'Main group: permanent slot reserved (no idle timeout, no preemption)',
+      );
     }
   }
 
@@ -678,9 +685,15 @@ async function main(): Promise<void> {
     const channel = findChannel(channels, chatJid);
     if (channel) {
       channel
-        .sendMessage(chatJid, '⚠️ 메시지 처리에 실패했습니다. 다시 시도해주세요.')
+        .sendMessage(
+          chatJid,
+          '⚠️ 메시지 처리에 실패했습니다. 다시 시도해주세요.',
+        )
         .catch((err) =>
-          logger.error({ chatJid, err }, 'Failed to send retry-exhausted notification'),
+          logger.error(
+            { chatJid, err },
+            'Failed to send retry-exhausted notification',
+          ),
         );
     }
   };
