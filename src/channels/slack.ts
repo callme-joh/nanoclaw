@@ -23,6 +23,77 @@ import {
 // Messages exceeding this are split into sequential chunks.
 const MAX_MESSAGE_LENGTH = 4000;
 
+/**
+ * Split text into chunks ≤ maxLength characters, preferring natural
+ * boundaries in priority order: paragraph → newline → sentence → word → hard cut.
+ *
+ * A minimum-progress guard (25% of maxLength) prevents degenerate splits
+ * when the nearest boundary is near the very start of the slice.
+ */
+export function splitMessage(text: string, maxLength: number): string[] {
+  if (text.length <= maxLength) return [text];
+
+  const chunks: string[] = [];
+  let remaining = text;
+  const minProgress = Math.floor(maxLength * 0.25);
+
+  while (remaining.length > maxLength) {
+    const slice = remaining.slice(0, maxLength);
+
+    // 1. Paragraph break (\n\n)
+    const paraBreak = slice.lastIndexOf('\n\n');
+    if (paraBreak >= minProgress) {
+      chunks.push(remaining.slice(0, paraBreak).trimEnd());
+      remaining = remaining.slice(paraBreak + 2).trimStart();
+      if (remaining.length === 0) break;
+      continue;
+    }
+
+    // 2. Line break (\n)
+    const lineBreak = slice.lastIndexOf('\n');
+    if (lineBreak >= minProgress) {
+      chunks.push(remaining.slice(0, lineBreak).trimEnd());
+      remaining = remaining.slice(lineBreak + 1).trimStart();
+      if (remaining.length === 0) break;
+      continue;
+    }
+
+    // 3. Sentence end (. ! ?) followed by whitespace or end of slice
+    let sentenceBreak = -1;
+    for (let i = slice.length - 1; i >= minProgress; i--) {
+      if (
+        /[.!?]/.test(slice[i]) &&
+        (i + 1 >= slice.length || /\s/.test(slice[i + 1]))
+      ) {
+        sentenceBreak = i + 1;
+        break;
+      }
+    }
+    if (sentenceBreak >= minProgress) {
+      chunks.push(remaining.slice(0, sentenceBreak).trimEnd());
+      remaining = remaining.slice(sentenceBreak).trimStart();
+      if (remaining.length === 0) break;
+      continue;
+    }
+
+    // 4. Word boundary (last space)
+    const wordBreak = slice.lastIndexOf(' ');
+    if (wordBreak >= minProgress) {
+      chunks.push(remaining.slice(0, wordBreak));
+      remaining = remaining.slice(wordBreak + 1);
+      if (remaining.length === 0) break;
+      continue;
+    }
+
+    // 5. Hard cut — single token/code block exceeds limit
+    chunks.push(remaining.slice(0, maxLength));
+    remaining = remaining.slice(maxLength);
+  }
+
+  if (remaining.length > 0) chunks.push(remaining);
+  return chunks;
+}
+
 // The message subtypes we process. Bolt delivers all subtypes via app.event('message');
 // we filter to regular messages (GenericMessageEvent, subtype undefined) and bot messages
 // (BotMessageEvent, subtype 'bot_message') so we can track our own output.
@@ -271,16 +342,10 @@ export class SlackChannel implements Channel {
     }
 
     try {
-      // Slack limits messages to ~4000 characters; split if needed
-      if (text.length <= MAX_MESSAGE_LENGTH) {
-        await this.app.client.chat.postMessage({ channel: channelId, text });
-      } else {
-        for (let i = 0; i < text.length; i += MAX_MESSAGE_LENGTH) {
-          await this.app.client.chat.postMessage({
-            channel: channelId,
-            text: text.slice(i, i + MAX_MESSAGE_LENGTH),
-          });
-        }
+      // Slack limits messages to ~4000 characters; split at natural boundaries
+      const chunks = splitMessage(text, MAX_MESSAGE_LENGTH);
+      for (const chunk of chunks) {
+        await this.app.client.chat.postMessage({ channel: channelId, text: chunk });
       }
       logger.info({ jid, length: text.length }, 'Slack message sent');
     } catch (err) {
@@ -488,10 +553,12 @@ export class SlackChannel implements Channel {
       while (this.outgoingQueue.length > 0) {
         const item = this.outgoingQueue.shift()!;
         const channelId = item.jid.replace(/^slack:/, '');
-        await this.app.client.chat.postMessage({
-          channel: channelId,
-          text: item.text,
-        });
+        for (const chunk of splitMessage(item.text, MAX_MESSAGE_LENGTH)) {
+          await this.app.client.chat.postMessage({
+            channel: channelId,
+            text: chunk,
+          });
+        }
         logger.info(
           { jid: item.jid, length: item.text.length },
           'Queued Slack message sent',

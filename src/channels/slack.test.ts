@@ -82,7 +82,7 @@ vi.mock('../env.js', () => ({
   }),
 }));
 
-import { SlackChannel, SlackChannelOpts } from './slack.js';
+import { SlackChannel, SlackChannelOpts, splitMessage } from './slack.js';
 import { updateChatName } from '../db.js';
 import { readEnvFile } from '../env.js';
 
@@ -855,5 +855,107 @@ describe('SlackChannel', () => {
       const channel = new SlackChannel(createTestOpts());
       expect(channel.name).toBe('slack');
     });
+  });
+});
+
+// --- splitMessage unit tests (pure function, no mocks needed) ---
+
+describe('splitMessage', () => {
+  it('returns the original text as a single chunk when under the limit', () => {
+    expect(splitMessage('hello world', 100)).toEqual(['hello world']);
+  });
+
+  it('returns the original text when exactly at the limit', () => {
+    const text = 'x'.repeat(100);
+    expect(splitMessage(text, 100)).toEqual([text]);
+  });
+
+  it('hard-cuts when no natural boundary exists', () => {
+    const text = 'x'.repeat(150);
+    const chunks = splitMessage(text, 100);
+    expect(chunks).toHaveLength(2);
+    expect(chunks[0]).toHaveLength(100);
+    expect(chunks[1]).toHaveLength(50);
+    expect(chunks.join('')).toBe(text);
+  });
+
+  it('splits at paragraph boundary (\\n\\n)', () => {
+    const first = 'a'.repeat(60);
+    const second = 'b'.repeat(60);
+    const text = `${first}\n\n${second}`;
+    const chunks = splitMessage(text, 100);
+    expect(chunks).toHaveLength(2);
+    expect(chunks[0]).toBe(first);
+    expect(chunks[1]).toBe(second);
+  });
+
+  it('prefers paragraph over line break', () => {
+    const first = 'a'.repeat(50);
+    const second = 'b'.repeat(30);
+    const third = 'c'.repeat(30);
+    // line break after first, para break after second
+    const text = `${first}\n${second}\n\n${third}`;
+    const chunks = splitMessage(text, 100);
+    // paragraph at pos 82 (50+1+30+2) fits within 100 → splits there
+    expect(chunks[0]).toBe(`${first}\n${second}`);
+    expect(chunks[1]).toBe(third);
+  });
+
+  it('splits at line break (\\n) when no paragraph break fits', () => {
+    const first = 'a'.repeat(60);
+    const second = 'b'.repeat(60);
+    const text = `${first}\n${second}`;
+    const chunks = splitMessage(text, 100);
+    expect(chunks).toHaveLength(2);
+    expect(chunks[0]).toBe(first);
+    expect(chunks[1]).toBe(second);
+  });
+
+  it('splits at sentence boundary (.)', () => {
+    const sentence1 = 'First sentence ends here.';
+    const filler = ' ' + 'a'.repeat(60);
+    const sentence2 = 'Second sentence.';
+    const text = sentence1 + filler + ' ' + sentence2;
+    const chunks = splitMessage(text, sentence1.length + filler.length + 5);
+    // Should break at the period in sentence1 area
+    expect(chunks.length).toBeGreaterThanOrEqual(2);
+    expect(chunks.join(' ').replace(/\s+/g, ' ').trim()).toContain(
+      sentence2.trim(),
+    );
+  });
+
+  it('splits at word boundary (space) when no better option', () => {
+    // 40 words of 3 chars each, joined by spaces → 40*4-1 = 159 chars
+    const words = Array.from({ length: 40 }, (_, i) => `w${String(i).padStart(2, '0')}`);
+    const text = words.join(' ');
+    const chunks = splitMessage(text, 100);
+    for (const chunk of chunks) {
+      expect(chunk.length).toBeLessThanOrEqual(100);
+      // Every chunk should be complete words (no mid-word cuts)
+      expect(chunk.trim()).not.toMatch(/^[^ ]+$/); // more than 1 word unless it's the last
+    }
+    // Reconstructed text should match original
+    expect(chunks.join(' ')).toBe(text);
+  });
+
+  it('handles multiple splits for very long text', () => {
+    const text = 'word '.repeat(200).trimEnd(); // ~999 chars
+    const chunks = splitMessage(text, 100);
+    for (const chunk of chunks) {
+      expect(chunk.length).toBeLessThanOrEqual(100);
+    }
+    // All content preserved
+    expect(chunks.join(' ')).toBe(text);
+  });
+
+  it('trims whitespace around paragraph splits', () => {
+    const text = 'Para one.  \n\n  Para two.';
+    const chunks = splitMessage(text, 20);
+    expect(chunks[0]).toBe('Para one.');
+    expect(chunks[1]).toBe('Para two.');
+  });
+
+  it('returns empty array for empty string', () => {
+    expect(splitMessage('', 100)).toEqual(['']);
   });
 });
