@@ -85,6 +85,13 @@ export const TRIGGER_PATTERN = new RegExp(
   'i',
 );
 
+export const SLACK_TRIGGER_KEYWORDS: string[] = (
+  process.env.SLACK_TRIGGER_KEYWORDS || ''
+)
+  .split(',')
+  .map((k) => k.trim())
+  .filter(Boolean);
+
 // Timezone for scheduled tasks (cron expressions, etc.)
 // Uses system timezone by default
 export const TIMEZONE =

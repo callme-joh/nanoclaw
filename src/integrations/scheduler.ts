@@ -7,7 +7,7 @@ import { CronExpressionParser } from 'cron-parser';
 
 import { TIMEZONE } from '../config.js';
 import { logger } from '../logger.js';
-import { runDigest } from './digest.js';
+import { buildUserMap, runDigest } from './digest.js';
 import { runHrDigest } from './hr-digest.js';
 import { runMorningBriefing } from './morning-briefing.js';
 import type { DigestType, IntegrationDeps } from './types.js';
@@ -97,6 +97,7 @@ async function runHrDigestTask(deps: IntegrationDeps): Promise<void> {
 
   // Fetch messages (same channels as digest)
   const oldest = String(Date.now() / 1000 - 86400);
+  const userMap = await buildUserMap(slackClient);
   const results: string[] = [];
 
   for (const channelId of DIGEST_CHANNEL_IDS) {
@@ -113,7 +114,9 @@ async function runHrDigestTask(deps: IntegrationDeps): Promise<void> {
           const ts = m.ts
             ? new Date(parseFloat(m.ts) * 1000).toISOString().slice(0, 16)
             : '';
-          return `[${ts}] ${m.user || 'unknown'}: ${m.text}`;
+          const displayName =
+            (m.user && userMap.get(m.user)) || m.user || 'unknown';
+          return `[${ts}] ${displayName}: ${m.text}`;
         });
 
       if (msgs.length > 0) {

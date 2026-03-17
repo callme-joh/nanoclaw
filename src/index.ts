@@ -7,6 +7,7 @@ import {
   GWS_PROXY_PORT,
   IDLE_TIMEOUT,
   POLL_INTERVAL,
+  SLACK_TRIGGER_KEYWORDS,
   TIMEZONE,
   TRIGGER_PATTERN,
 } from './config.js';
@@ -519,7 +520,10 @@ async function startMessageLoop(): Promise<void> {
             const allowlistCfg = loadSenderAllowlist();
             const hasTrigger = groupMessages.some(
               (m) =>
-                TRIGGER_PATTERN.test(m.content.trim()) &&
+                (TRIGGER_PATTERN.test(m.content.trim()) ||
+                  SLACK_TRIGGER_KEYWORDS.some((kw) =>
+                    m.content.includes(kw),
+                  )) &&
                 (m.is_from_me ||
                   isTriggerAllowed(chatJid, m.sender, allowlistCfg)),
             );

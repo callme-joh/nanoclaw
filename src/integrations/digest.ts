@@ -96,6 +96,27 @@ function getTimeRange(
 
 // ── Core logic ──
 
+/** Build a Slack user-ID → display-name map. */
+export async function buildUserMap(
+  slackClient: WebClient,
+): Promise<Map<string, string>> {
+  const map = new Map<string, string>();
+  try {
+    const resp = await slackClient.users.list({});
+    for (const member of resp.members || []) {
+      if (member.id) {
+        map.set(
+          member.id,
+          member.profile?.real_name || member.name || member.id,
+        );
+      }
+    }
+  } catch {
+    /* fallback to raw IDs */
+  }
+  return map;
+}
+
 /** Fetch messages from configured Slack channels. */
 async function fetchSlackMessages(
   slackClient: WebClient,
@@ -103,6 +124,7 @@ async function fetchSlackMessages(
   oldest: string,
   latest?: string,
 ): Promise<{ channel: string; messages: string[] }[]> {
+  const userMap = await buildUserMap(slackClient);
   const results: { channel: string; messages: string[] }[] = [];
 
   for (const channelId of channelIds) {
@@ -120,7 +142,9 @@ async function fetchSlackMessages(
           const ts = m.ts
             ? new Date(parseFloat(m.ts) * 1000).toISOString().slice(0, 16)
             : '';
-          return `[${ts}] ${m.user || 'unknown'}: ${m.text}`;
+          const displayName =
+            (m.user && userMap.get(m.user)) || m.user || 'unknown';
+          return `[${ts}] ${displayName}: ${m.text}`;
         });
 
       if (msgs.length > 0) {
