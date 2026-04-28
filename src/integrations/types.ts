@@ -17,6 +17,8 @@ export interface DigestResult {
   messageCount: number;
   channelCount: number;
   generatedAt: string;
+  /** Set when the sanity guard blocked outbound delivery of this digest. */
+  blocked?: boolean;
 }
 
 export type DigestType = 'daily' | 'weekly' | 'monthly';
