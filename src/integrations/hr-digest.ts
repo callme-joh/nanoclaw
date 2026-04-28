@@ -16,6 +16,7 @@ import {
 } from '../config.js';
 import { logger } from '../logger.js';
 import { summarize } from './llm-client.js';
+import { checkDigestOrAlert } from './digest-sanity.js';
 import type { IntegrationDeps } from './types.js';
 
 /** Load HR analyst system prompt from groups/hr-analyst/CLAUDE.md. */
@@ -68,35 +69,53 @@ export async function runHrDigest(
 
   const analysis = await summarize(fullPrompt, messagesText);
 
-  // HR Digest: DM only (Slack DM to admin user, no channel post)
-  if (SLACK_ADMIN_USER_ID) {
-    await deps.sendSlackDm(SLACK_ADMIN_USER_ID, `👥 HR Digest\n\n${analysis}`);
+  // Sanity check before any outbound delivery.
+  const alertSink = TELEGRAM_ADMIN_CHAT_ID
+    ? (msg: string) => deps.sendToTelegram(TELEGRAM_ADMIN_CHAT_ID, msg)
+    : null;
+  const bodyClean = await checkDigestOrAlert(analysis, 'hr-digest', alertSink);
+
+  if (bodyClean) {
+    // HR Digest: DM only (Slack DM to admin user, no channel post)
+    if (SLACK_ADMIN_USER_ID) {
+      await deps.sendSlackDm(
+        SLACK_ADMIN_USER_ID,
+        `👥 HR Digest\n\n${analysis}`,
+      );
+    }
+
+    // Send full analysis to Telegram admin (private, no approval needed)
+    if (TELEGRAM_ADMIN_CHAT_ID) {
+      const preview =
+        analysis.length > 600 ? analysis.slice(0, 600) + '…' : analysis;
+      await deps.sendToTelegram(
+        TELEGRAM_ADMIN_CHAT_ID,
+        `👥 HR Digest\n\n${preview}`,
+      );
+    }
   }
 
-  // Send full analysis to Telegram admin (private, no approval needed)
-  if (TELEGRAM_ADMIN_CHAT_ID) {
-    const preview =
-      analysis.length > 600 ? analysis.slice(0, 600) + '…' : analysis;
-    await deps.sendToTelegram(
-      TELEGRAM_ADMIN_CHAT_ID,
-      `👥 HR Digest\n\n${preview}`,
-    );
-  }
-
-  // Archive
+  // Archive — write even when blocked so the bad payload is preserved.
   const dir = path.join(DATA_DIR, 'digests', 'hr');
   fs.mkdirSync(dir, { recursive: true });
   const date = new Date().toISOString().slice(0, 10);
   fs.writeFileSync(
     path.join(dir, `${date}.json`),
     JSON.stringify(
-      { analysis, generatedAt: new Date().toISOString() },
+      {
+        analysis,
+        generatedAt: new Date().toISOString(),
+        ...(bodyClean ? {} : { blocked: true }),
+      },
       null,
       2,
     ),
     'utf-8',
   );
 
-  logger.info({ analysisLength: analysis.length }, 'HR digest completed');
-  return analysis;
+  logger.info(
+    { analysisLength: analysis.length, blocked: !bodyClean },
+    'HR digest completed',
+  );
+  return bodyClean ? analysis : null;
 }

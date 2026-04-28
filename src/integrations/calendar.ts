@@ -91,14 +91,13 @@ export function formatCalendarEvents(events: CalendarEvent[]): string {
             timeZone: 'Asia/Seoul',
           })
         : '종일';
-      const endTime =
-        e.end.includes('T')
-          ? new Date(e.end).toLocaleTimeString('ko-KR', {
-              hour: '2-digit',
-              minute: '2-digit',
-              timeZone: 'Asia/Seoul',
-            })
-          : '';
+      const endTime = e.end.includes('T')
+        ? new Date(e.end).toLocaleTimeString('ko-KR', {
+            hour: '2-digit',
+            minute: '2-digit',
+            timeZone: 'Asia/Seoul',
+          })
+        : '';
       const timeRange = endTime ? `${startTime}-${endTime}` : startTime;
       const location = e.location ? ` @ ${e.location}` : '';
       return `  ${timeRange} ${e.summary}${location}`;

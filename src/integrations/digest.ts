@@ -20,7 +20,16 @@ import {
 import { logger } from '../logger.js';
 import { summarize } from './llm-client.js';
 import { setPendingApproval } from './approval-store.js';
+import { checkDigestOrAlert } from './digest-sanity.js';
 import type { DigestResult, DigestType, IntegrationDeps } from './types.js';
+
+/** Build a Telegram alert sink for the admin chat, or null if unconfigured. */
+function adminAlertSink(
+  deps: IntegrationDeps,
+): ((msg: string) => Promise<void>) | null {
+  if (!TELEGRAM_ADMIN_CHAT_ID) return null;
+  return (msg) => deps.sendToTelegram(TELEGRAM_ADMIN_CHAT_ID, msg);
+}
 
 // ── Prompts per digest type ──
 
@@ -262,49 +271,69 @@ export async function runDigest(
         : '📈 Monthly Digest';
   const fullText = `${header}\n\n${summary}`;
 
-  // Send full text to admin via Slack DM
-  if (SLACK_ADMIN_USER_ID) {
-    await deps.sendSlackDm(SLACK_ADMIN_USER_ID, fullText);
+  // Sanity check once up-front. If the body is unsafe (raw JSON / work-log
+  // banner), block ALL outbound paths — DM, channel approval, Telegram —
+  // and dispatch an out-of-band alert via Telegram.
+  const bodyClean = await checkDigestOrAlert(
+    fullText,
+    `digest:${type}`,
+    adminAlertSink(deps),
+  );
+
+  if (bodyClean) {
+    // Send full text to admin via Slack DM
+    if (SLACK_ADMIN_USER_ID) {
+      await deps.sendSlackDm(SLACK_ADMIN_USER_ID, fullText);
+    }
+
+    // Hold digest pending approval before posting to the channel
+    if (DIGEST_POST_CHANNEL) {
+      setPendingApproval({
+        type,
+        fullText,
+        targetChannelId: DIGEST_POST_CHANNEL,
+        generatedAt: new Date().toISOString(),
+      });
+    }
+
+    // Send full digest to Telegram (max 4096 chars — our summaries are well within this)
+    // skipTelegram: morning-briefing sends its own unified TG message
+    if (!options?.skipTelegram && TELEGRAM_ADMIN_CHAT_ID) {
+      const approveHint = DIGEST_POST_CHANNEL
+        ? '\n\n✅ 채널 게시: /run approve'
+        : '';
+      await deps.sendToTelegram(
+        TELEGRAM_ADMIN_CHAT_ID,
+        `${header}\n\n${summary}${approveHint}`,
+      );
+    }
   }
 
-  // Hold digest pending approval before posting to the channel
-  if (DIGEST_POST_CHANNEL) {
-    setPendingApproval({
-      type,
-      fullText,
-      targetChannelId: DIGEST_POST_CHANNEL,
-      generatedAt: new Date().toISOString(),
-    });
-  }
-
-  // Send full digest to Telegram (max 4096 chars — our summaries are well within this)
-  // skipTelegram: morning-briefing sends its own unified TG message
-  if (!options?.skipTelegram && TELEGRAM_ADMIN_CHAT_ID) {
-    const approveHint = DIGEST_POST_CHANNEL
-      ? '\n\n✅ 채널 게시: /run approve'
-      : '';
-    await deps.sendToTelegram(
-      TELEGRAM_ADMIN_CHAT_ID,
-      `${header}\n\n${summary}${approveHint}`,
-    );
-  }
-
-  // 4. Archive
+  // 4. Archive — written even when blocked, so the bad payload is preserved
+  // for post-mortem alongside a `blocked` marker.
   const result: DigestResult = {
     type,
     summary,
     messageCount: totalMessages,
     channelCount: data.length,
     generatedAt: new Date().toISOString(),
+    ...(bodyClean ? {} : { blocked: true }),
   };
   saveArchive(type, result);
 
   logger.info(
-    { type, messageCount: totalMessages, summaryLength: summary.length },
+    {
+      type,
+      messageCount: totalMessages,
+      summaryLength: summary.length,
+      blocked: !bodyClean,
+    },
     'Digest completed',
   );
 
-  return summary;
+  // When the body was blocked by the sanity guard, return null so callers
+  // (e.g. morning-briefing) do not embed the unsafe summary downstream.
+  return bodyClean ? summary : null;
 }
 
 /**

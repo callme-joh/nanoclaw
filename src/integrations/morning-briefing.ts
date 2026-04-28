@@ -11,6 +11,7 @@ import {
 import { logger } from '../logger.js';
 import { getTodayEvents, formatCalendarEvents } from './calendar.js';
 import { runDigest } from './digest.js';
+import { checkDigestOrAlert } from './digest-sanity.js';
 import { getUnreadImportant, formatTriageForDisplay } from './gmail.js';
 import type { IntegrationDeps } from './types.js';
 
@@ -76,8 +77,20 @@ export async function runMorningBriefing(
 
   const briefingText = sections.join('\n');
 
+  // Defense-in-depth: even though runDigest returns null when its body is
+  // blocked, re-check the combined briefing in case any other section
+  // (calendar/gmail) ever surfaces raw payload text.
+  const alertSink = TELEGRAM_ADMIN_CHAT_ID
+    ? (msg: string) => deps.sendToTelegram(TELEGRAM_ADMIN_CHAT_ID, msg)
+    : null;
+  const bodyClean = await checkDigestOrAlert(
+    briefingText,
+    'morning-briefing',
+    alertSink,
+  );
+
   // Send unified message to Telegram admin
-  if (TELEGRAM_ADMIN_CHAT_ID) {
+  if (bodyClean && TELEGRAM_ADMIN_CHAT_ID) {
     await deps.sendToTelegram(TELEGRAM_ADMIN_CHAT_ID, briefingText);
   }
 

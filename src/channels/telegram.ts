@@ -236,9 +236,7 @@ export class TelegramChannel implements Channel {
               `📤 발송: /run send-draft`,
           );
         } else {
-          await ctx.reply(
-            '드래프트 생성 실패. gws CLI 연결을 확인해주세요.',
-          );
+          await ctx.reply('드래프트 생성 실패. gws CLI 연결을 확인해주세요.');
         }
       } catch (err) {
         logger.error({ err }, '/draft command failed');
