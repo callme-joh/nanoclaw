@@ -1,7 +1,8 @@
 /**
  * LLM client for integration modules.
  * Uses the `claude` CLI subprocess — no separate API key needed.
- * Inherits the same authentication (OAuth/subscription) as the rest of NanoClaw.
+ * Sets NANOCLAW_LLM_SUBPROCESS=1 so the SessionStart hook skips its
+ * interactive routine and the output is clean digest text only.
  */
 import { spawn } from 'child_process';
 
@@ -28,7 +29,9 @@ export async function summarize(
       '--no-session-persistence',
       '--output-format',
       'text',
-    ]);
+    ], {
+      env: { ...process.env, NANOCLAW_LLM_SUBPROCESS: '1' },
+    });
 
     let stdout = '';
     let stderr = '';
