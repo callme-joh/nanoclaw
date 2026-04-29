@@ -20,18 +20,22 @@ export async function summarize(
   _maxTokens = 2048,
 ): Promise<string> {
   return new Promise((resolve, reject) => {
-    const proc = spawn('claude', [
-      '-p',
-      '--system-prompt',
-      systemPrompt,
-      '--model',
-      CLAUDE_MODEL,
-      '--no-session-persistence',
-      '--output-format',
-      'text',
-    ], {
-      env: { ...process.env, NANOCLAW_LLM_SUBPROCESS: '1' },
-    });
+    const proc = spawn(
+      'claude',
+      [
+        '-p',
+        '--system-prompt',
+        systemPrompt,
+        '--model',
+        CLAUDE_MODEL,
+        '--no-session-persistence',
+        '--output-format',
+        'text',
+      ],
+      {
+        env: { ...process.env, NANOCLAW_LLM_SUBPROCESS: '1' },
+      },
+    );
 
     let stdout = '';
     let stderr = '';
